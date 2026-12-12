@@ -139,6 +139,7 @@ func scriptCommand(argv []string) meshwork.Compute {
 func runScript(ctx context.Context, args []string, in io.Reader, out, log io.Writer) error {
 	flags := flag.NewFlagSet("script", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
+	stateDir := flags.String("state", "", "save or resume a wait in a private run directory")
 	planOnly := flags.Bool("plan", false, "print the expanded graph without executing")
 	trace := flags.Bool("trace", false, "print committed operations to stderr")
 	remoteOperation := flags.String("remote", "", "execute every occurrence of OPERATION over HTTP")
@@ -199,7 +200,7 @@ func runScript(ctx context.Context, args []string, in io.Reader, out, log io.Wri
 	if err != nil {
 		return err
 	}
-	if len(initial) == 0 && len(plan.Boundary.Inputs) == 1 {
+	if *stateDir == "" && len(initial) == 0 && len(plan.Boundary.Inputs) == 1 {
 		data, err := io.ReadAll(in)
 		if err != nil {
 			return err
@@ -241,16 +242,14 @@ func runScript(ctx context.Context, args []string, in io.Reader, out, log io.Wri
 		return err
 	}
 	put := func(name, value string) error {
+		if !utf8.ValidString(value) {
+			return fmt.Errorf("invalid UTF-8 for %s", name)
+		}
 		token, err := meshwork.NewToken(plan.Boundary.Inputs[name], value)
 		if err != nil {
 			return err
 		}
 		return runtime.Put("/script/"+name, token)
-	}
-	for name, value := range initial {
-		if err := put(name, value); err != nil {
-			return err
-		}
 	}
 	reader := bufio.NewReader(in)
 	shown := map[string]bool{}
@@ -264,6 +263,46 @@ func runScript(ctx context.Context, args []string, in io.Reader, out, log io.Wri
 		}
 		_, _ = fmt.Fprintf(log, "committed %s [%s]\n", transition.Implementation, where)
 	})
+	var store *waitStore
+	if *stateDir != "" {
+		store, err = openWait(*stateDir, *endpoint)
+		if err != nil {
+			return err
+		}
+		defer store.close()
+		if store.resumed {
+			prior, e := session.Restore(store.state.Marking)
+			if e != nil {
+				return e
+			}
+			for n := range prior {
+				if _, ok := initial[n]; ok {
+					return fmt.Errorf("input %s already supplied", n)
+				}
+			}
+			for n := range plan.Boundary.Outputs {
+				_, shown[n] = runtime.Token("/script/" + n)
+			}
+			for n, v := range initial {
+				if err := put(n, v); err != nil {
+					return err
+				}
+			}
+			for n := range prior {
+				initial[n] = ""
+			}
+			if err := store.claim(); err != nil {
+				return err
+			}
+		}
+	}
+	if store == nil || !store.resumed {
+		for n, v := range initial {
+			if err := put(n, v); err != nil {
+				return err
+			}
+		}
+	}
 	for !session.Complete() {
 		progress, err := session.Advance(ctx)
 		if err != nil {
@@ -278,6 +317,13 @@ func runScript(ctx context.Context, args []string, in io.Reader, out, log io.Wri
 		name := nextScriptInput(plan.Boundary.Inputs, initial)
 		if name == "" {
 			return fmt.Errorf("script stalled with every public input supplied")
+		}
+		if store != nil {
+			if err := store.save(session); err != nil {
+				return err
+			}
+			_, err := fmt.Fprintf(log, "waiting for %s in %s\n", name, *stateDir)
+			return err
 		}
 		value, err := readScriptInput(name, plan.Boundary.Inputs[name], runtime, shown, reader, log)
 		if err != nil {
@@ -335,6 +381,11 @@ func emitScriptOutputs(plan meshscript.Plan, runtime *meshwork.Runtime, shown ma
 }
 
 func nextScriptInput(inputs map[string]string, supplied map[string]string) string {
+	for _, name := range sortedScriptNames(inputs) {
+		if _, ok := supplied[name]; !ok && inputs[name] == "Text" {
+			return name
+		}
+	}
 	for _, name := range sortedScriptNames(inputs) {
 		if _, exists := supplied[name]; !exists {
 			return name

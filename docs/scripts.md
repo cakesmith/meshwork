@@ -30,8 +30,8 @@ There are four pieces of syntax:
 Build or run directly from the repository:
 
 ```sh
-go build -o meshwork ./cmd/meshwork
-./meshwork script ./examples/education/clean.mesh "text=  hello  "
+go build -o meshwork.exe ./cmd/meshwork
+./meshwork.exe script ./examples/education/clean.mesh "text=  hello  "
 ```
 
 With one public Text input and no `name=value` argument, the command reads stdin. With one public Text output, it writes the unwrapped text to stdout.
@@ -70,7 +70,7 @@ A JSON argument vector in brackets is a trusted local Text-to-Text operation:
 ```
 
 ```sh
-printf hello | ./meshwork script ./examples/education/command.mesh
+printf hello | ./meshwork.exe script ./examples/education/command.mesh
 ```
 
 The first value is executed directly. Meshwork does not invoke a shell, expand variables, or interpret redirects. The child receives UTF-8 text on stdin and must return UTF-8 text on stdout. It inherits the caller's operating-system permissions, so run only trusted scripts.
@@ -94,7 +94,7 @@ draft, ?approval -> [review] -> !preview, !final
 Brackets compose a sibling `.mesh` file. Public port names currently match by name. Run it with:
 
 ```sh
-./meshwork script -trace ./examples/education/book.mesh "page=  One page.  "
+./meshwork.exe script -trace ./examples/education/book.mesh "page=  One page.  "
 ```
 
 The script emits `preview`, then asks for approval. Type `yes` to place an Approval token containing the preview token's complete typed hash. `release` accepts that exact content.
@@ -114,7 +114,7 @@ preview, ?expected -> verify -> approval
 ```
 
 ```sh
-./meshwork script -trace ./examples/education/automatic.mesh \
+./meshwork.exe script -trace ./examples/education/automatic.mesh \
   "page=  One page.  " "expected=One page."
 ```
 
@@ -133,8 +133,8 @@ This leads to the educational layer's central design rule:
 ## Inspect the lowered graph
 
 ```sh
-./meshwork script -plan ./examples/education/book.mesh
-./meshwork script -plan -remote trim ./examples/education/book.mesh
+./meshwork.exe script -plan ./examples/education/book.mesh
+./meshwork.exe script -plan -remote trim ./examples/education/book.mesh
 ```
 
 The plan reports the inferred boundary and the fully expanded canonical graph. The second command also shows the HTTP transport bindings that placement adds. This is the escape hatch from concise syntax to exact machine behavior.
@@ -144,7 +144,7 @@ The plan reports the inferred boundary and the fully expanded canonical graph. T
 For a temporary loopback worker in the same process:
 
 ```sh
-./meshwork script -trace -remote trim \
+./meshwork.exe script -trace -remote trim \
   ./examples/education/book.mesh "page=  One page.  "
 ```
 
@@ -154,12 +154,12 @@ POSIX shells:
 
 ```sh
 export MESHWORK_SCRIPT_WORKER_TOKEN="replace-this-temporary-value"
-./meshwork script-worker --operation trim --listen 127.0.0.1:8081
+./meshwork.exe script-worker --operation trim --listen 127.0.0.1:8081
 ```
 
 ```sh
 export MESHWORK_SCRIPT_WORKER_TOKEN="replace-this-temporary-value"
-./meshwork script -trace -remote trim -endpoint http://127.0.0.1:8081 \
+./meshwork.exe script -trace -remote trim -endpoint http://127.0.0.1:8081 \
   ./examples/education/book.mesh "page=  One page.  "
 ```
 
@@ -196,7 +196,7 @@ This first layer supports:
 It does not yet provide:
 
 - cycles, recurring streams, or dynamic graph structure
-- durable state or recovery after the CLI exits
+- crash recovery for in-flight commands
 - automatic retries
 - external-effect rollback
 - schemas beyond nominal token types
@@ -217,3 +217,16 @@ Give a new reader only the first lesson, then ask them to:
 6. Explain a failed worker from the plan and trace.
 
 Measure correct predictions, completion time, documentation lookups, and edits outside the intended component. Compare the same tasks with a shell script and the full YAML graph format. The strongest evidence for this layer is that readers can predict behavior after learning a very small vocabulary.
+
+## Pause and resume
+
+Choose a new directory per run. These commands run in separate processes.
+
+```sh
+./meshwork.exe script -state job42 examples/education/compare.mesh first=hello
+./meshwork.exe script -state job42 examples/education/compare.mesh second=hello
+```
+
+At a missing input, Meshwork writes a private checkpoint, reports the wait on stderr and exits successfully. The second invocation restores committed steps and typed tokens, including private places. Already printed outputs stay suppressed. Use the same script and placement. The CLI checks a plan fingerprint and a checksum. Protect the directory like the data it contains. Checksums detect corruption and offer no protection against an attacker who can write state.
+
+Only one process can own the run. A completed run cannot be reused. After an unexpected exit during execution, inspect the lock and claimed state and reconcile external effects before starting another run. This is a local filesystem protocol for explicit waits. It provides no automatic recovery from a crash mid-command or guarantees about stdout delivery.
