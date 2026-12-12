@@ -1,0 +1,3 @@
+[
+  {"name": "uppercase", "argv": ["/usr/bin/tr", "a-z", "A-Z"], "timeout": "5s"}
+]

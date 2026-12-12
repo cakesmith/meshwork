@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cakesmith/meshwork/meshwork"
+	"github.com/cakesmith/meshwork/plugins/command"
 	"github.com/cakesmith/meshwork/plugins/https"
 	"github.com/cakesmith/meshwork/plugins/remote"
 	meshscript "github.com/cakesmith/meshwork/script"
@@ -162,7 +163,16 @@ func runScript(ctx context.Context, args []string, in io.Reader, out, log io.Wri
 	if flags.NArg() == 0 {
 		return fmt.Errorf("usage: meshwork script [options] FILE [name=value ...]")
 	}
-	plan, err := meshscript.CompileFile(flags.Arg(0), scriptCatalog())
+	catalog := scriptCatalog()
+	if name := *remoteOperation; name != "" {
+		if _, builtIn := catalog[name]; !builtIn {
+			if !command.ValidName(name) || *tlsDir == "" || *endpoint == "" {
+				return fmt.Errorf("named command exports require -tls and -endpoint")
+			}
+			catalog[name] = meshscript.Signature{Inputs: []meshscript.Port{{Name: "input", Type: "Text"}}, Outputs: []meshscript.Port{{Name: "output", Type: "Text"}}}
+		}
+	}
+	plan, err := meshscript.CompileFile(flags.Arg(0), catalog)
 	if err != nil {
 		return err
 	}
@@ -196,9 +206,6 @@ func runScript(ctx context.Context, args []string, in io.Reader, out, log io.Wri
 		return fmt.Errorf("--endpoint requires --remote")
 	}
 	if *remoteOperation != "" {
-		if _, exists := scriptCatalog()[*remoteOperation]; !exists {
-			return fmt.Errorf("--remote may select only an educational built-in operation")
-		}
 		for i := range plan.Graph.Transitions {
 			transition := &plan.Graph.Transitions[i]
 			if transition.Implementation != *remoteOperation {
@@ -564,16 +571,32 @@ func runScriptWorker(ctx context.Context, args []string) error {
 	listen := flags.String("listen", "127.0.0.1:8081", "worker listen address")
 	tlsDir := flags.String("tls", "", "worker mutual TLS identity directory")
 	origin := flags.String("authority-origin", "", "only accepted HTTPS callback origin")
+	manifest := flags.String("exports", "", "operator-owned JSON command exports (mutual TLS required)")
 	var operations stringFlags
 	flags.Var(&operations, "operation", "educational built-in operation to export (repeatable)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if flags.NArg() != 0 || len(operations) == 0 {
+	if flags.NArg() != 0 || (len(operations) == 0 && *manifest == "") {
 		return fmt.Errorf("usage: meshwork script-worker --operation NAME [--operation NAME ...] [--listen HOST:PORT]")
 	}
 	available := scriptImplementations()
 	exports := map[string]meshwork.Compute{}
+	if *manifest != "" {
+		if *tlsDir == "" || *origin == "" {
+			return fmt.Errorf("command exports require -tls and -authority-origin")
+		}
+		named, e := command.Load(*manifest)
+		if e != nil {
+			return e
+		}
+		for name, fn := range named {
+			if available[name] != nil {
+				return fmt.Errorf("export shadows built-in %s", name)
+			}
+			exports[name] = fn
+		}
+	}
 	for _, operation := range operations {
 		implementation := available[operation]
 		if implementation == nil {

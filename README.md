@@ -18,6 +18,8 @@ Read it as "what it takes, what does the work, what it makes." A question mark e
 
 The [educational scripts guide](docs/scripts.md) develops this into parallel work, reusable scripts, human approval, automatic verification, local commands, and HTTP execution. It also states the experiment's deliberate limits.
 
+The script CLI also supports [saved waits, retries, recurring input, signed review and undo handlers](docs/scripts.md), [mutual HTTPS and certificate renewal](docs/https.md) and [named remote commands](docs/command-exports.md). Start with the one-line example. These features are opt-in. Build with Go 1.27 or later for ML-DSA signatures and the full HTTPS walkthrough.
+
 ## Use the examples
 
 Prerequisite: Go 1.23 or later. The commands below use `go run`, so no installation is required.

@@ -182,9 +182,9 @@ $env:MESHWORK_SCRIPT_WORKER_TOKEN = "replace-this-temporary-value"
 
 The authority owns all places, reservations, output locks, and commits. The worker fetches reserved inputs and returns proposed outputs through the existing `meshwork.executor.v1` protocol. A remote failure produces no committed output for that operation.
 
-Only named educational built-ins can be exported remotely. Inline local commands never become worker exports. The example server uses plain HTTP and bearer-token authorization. Keep it on loopback or a suitably protected private network. Multi-host use also requires `-authority-listen` and a worker-reachable `-authority-advertise` origin.
+Plain HTTP workers export only the named educational built-ins. For operator-defined filters, use [command exports over mutual HTTPS](command-exports.md). Inline commands remain local. The example server uses plain HTTP and bearer-token authorization. Keep it on loopback or a suitably protected private network. Multi-host use also requires `-authority-listen` and a worker-reachable `-authority-advertise` origin.
 
-## Deliberate limits
+## Scope
 
 This first layer supports:
 
@@ -195,7 +195,7 @@ This first layer supports:
 - ready-wave concurrency
 - interactive public inputs
 - trusted local Text commands
-- local or HTTP educational built-ins
+- local or HTTP educational built-ins and named HTTPS command exports
 
 It does not yet provide:
 
@@ -205,7 +205,7 @@ It does not yet provide:
 - automatic reversal of arbitrary external effects
 - schemas beyond nominal token types
 - organizational identity enrollment or revocation services
-- arbitrary remote executable discovery
+- caller-supplied remote executable paths or arguments
 
 The session driver waits for every operation in a ready wave before advancing. A slow independent operation can therefore delay observation of a faster sibling. The runtime still commits each operation independently.
 
