@@ -49,3 +49,19 @@ go run ./cmd/meshwork script -state job42 -trace examples/education/reconcile.me
 ```
 
 The state directory holds the page text. Keep it private. This checkpoint covers an explicit wait. A crash during a command still requires reconciliation.
+
+## Recover from a temporary lookup failure
+
+A flaky index should not force the scanner to process a page twice. Retrying only the failed lookup preserves completed work and limits how long a persistent failure can hold up the job.
+
+[retry.mesh](retry.mesh) trims a title before calling a [stand-in for an index](lookup/main.go). The first lookup fails in every fresh workspace. The lesson builds the stand-in there and selects the second step by its name from `-plan`.
+
+**Predict** — Does `-retry /script/steps/s2=2` allow two tries or two extra tries?
+
+```sh
+go test -count=1 -v ./examples/education -run '^TestRetry$'
+```
+
+The trace shows one trim, an unavailable index, then `retry /script/steps/s2 attempt 2 in 100ms`. The second lookup returns `Chapter 1`. The count includes the first attempt.
+
+Remove the retry flag in [the exercise](retry_test.go) to see the failure surface immediately. Choose a retry only if repeating the operation is safe. A timeout could mean a payment was accepted and its reply was lost.

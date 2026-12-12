@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"time"
 
 	"github.com/cakesmith/meshwork/meshwork"
 )
@@ -19,6 +20,11 @@ type Session struct {
 	runtime *meshwork.Runtime
 	done    map[string]bool
 	observe Observer
+	// Retry is opt-in by fully expanded transition name. Only select
+	// operations that can safely be performed more than once.
+	Retry   map[string]RetryPolicy
+	OnRetry func(name string, next int, delay time.Duration)
+	failed  error
 }
 
 // NewSession creates a driver for an already instantiated plan.
@@ -32,6 +38,12 @@ func (s *Session) Complete() bool { return len(s.done) == len(s.plan.Graph.Trans
 // Advance starts every currently enabled transition, waits for that ready wave,
 // and reports whether work progressed.
 func (s *Session) Advance(ctx context.Context) (bool, error) {
+	if s.failed != nil {
+		return false, s.failed
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	transitions := append([]meshwork.AtomicTransition(nil), s.plan.Graph.Transitions...)
 	sort.Slice(transitions, func(i, j int) bool { return transitions[i].Name < transitions[j].Name })
 	type started struct {
@@ -75,7 +87,11 @@ func (s *Session) Advance(ctx context.Context) (bool, error) {
 	}
 	var first error
 	for _, item := range ready {
-		if err := item.attempt.Wait(ctx); err != nil {
+		err := item.attempt.Wait(ctx)
+		if err != nil && first == nil {
+			err = s.retry(ctx, item.transition.Name, err)
+		}
+		if err != nil {
 			if first == nil {
 				first = fmt.Errorf("%s failed: %w", item.transition.Implementation, err)
 			}
@@ -86,6 +102,7 @@ func (s *Session) Advance(ctx context.Context) (bool, error) {
 			s.observe(item.transition)
 		}
 	}
+	s.failed = first
 	return true, first
 }
 
@@ -104,4 +121,41 @@ func RunOneShot(ctx context.Context, plan Plan, runtime *meshwork.Runtime, obser
 		}
 	}
 	return nil
+}
+
+// RetryPolicy counts the initial attempt. A nil Retryable predicate
+// disables retries. Each retry starts a fresh runtime reservation.
+type RetryPolicy struct {
+	Attempts     int
+	InitialDelay time.Duration
+	Retryable    func(error) bool
+}
+
+func (s *Session) retry(ctx context.Context, name string, err error) error {
+	p := s.Retry[name]
+	if p.Retryable == nil || p.Attempts < 2 || p.Attempts > 10 || p.InitialDelay <= 0 || p.InitialDelay > 30*time.Second {
+		return err
+	}
+	delay := p.InitialDelay
+	for n := 2; n <= p.Attempts && err != nil; n++ {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, meshwork.ErrNotEnabled) || !p.Retryable(err) {
+			break
+		}
+		if s.OnRetry != nil {
+			s.OnRetry(name, n, delay)
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+		err = s.runtime.Fire(ctx, name)
+		delay = min(delay*2, 30*time.Second)
+	}
+	return err
 }

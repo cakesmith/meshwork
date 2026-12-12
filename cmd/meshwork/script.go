@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -139,6 +140,8 @@ func scriptCommand(argv []string) meshwork.Compute {
 func runScript(ctx context.Context, args []string, in io.Reader, out, log io.Writer) error {
 	flags := flag.NewFlagSet("script", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
+	var retries stringFlags
+	flags.Var(&retries, "retry", "OPERATION=TOTAL_ATTEMPTS, safe-to-repeat operations only")
 	stateDir := flags.String("state", "", "save or resume a wait in a private run directory")
 	planOnly := flags.Bool("plan", false, "print the expanded graph without executing")
 	trace := flags.Bool("trace", false, "print committed operations to stderr")
@@ -153,6 +156,10 @@ func runScript(ctx context.Context, args []string, in io.Reader, out, log io.Wri
 		return fmt.Errorf("usage: meshwork script [options] FILE [name=value ...]")
 	}
 	plan, err := meshscript.CompileFile(flags.Arg(0), scriptCatalog())
+	if err != nil {
+		return err
+	}
+	policies, err := retryPolicies(plan, retries)
 	if err != nil {
 		return err
 	}
@@ -263,6 +270,12 @@ func runScript(ctx context.Context, args []string, in io.Reader, out, log io.Wri
 		}
 		_, _ = fmt.Fprintf(log, "committed %s [%s]\n", transition.Implementation, where)
 	})
+	session.Retry = policies
+	if *trace {
+		session.OnRetry = func(name string, next int, delay time.Duration) {
+			fmt.Fprintf(log, "retry %s attempt %d in %s\n", name, next, delay)
+		}
+	}
 	var store *waitStore
 	if *stateDir != "" {
 		store, err = openWait(*stateDir, *endpoint)
@@ -501,4 +514,33 @@ func runScriptWorker(ctx context.Context, args []string) error {
 		return err
 	}
 	return nil
+}
+
+func retryPolicies(plan meshscript.Plan, settings []string) (map[string]meshscript.RetryPolicy, error) {
+	policies := map[string]meshscript.RetryPolicy{}
+	for _, raw := range settings {
+		op, count, ok := strings.Cut(raw, "=")
+		n, err := strconv.Atoi(count)
+		if !ok || err != nil || n < 2 || n > 10 {
+			return nil, fmt.Errorf("expected -retry OPERATION=2..10")
+		}
+		matched := false
+		for _, t := range plan.Graph.Transitions {
+			if op != t.Name && op != t.Implementation {
+				continue
+			}
+			if t.Implementation == "verify" || t.Implementation == "release" {
+				return nil, fmt.Errorf("approval decisions cannot be retried")
+			}
+			if _, exists := policies[t.Name]; exists {
+				return nil, fmt.Errorf("duplicate retry policy for %s", t.Name)
+			}
+			policies[t.Name] = meshscript.RetryPolicy{Attempts: n, InitialDelay: 100 * time.Millisecond, Retryable: func(error) bool { return true }}
+			matched = true
+		}
+		if !matched {
+			return nil, fmt.Errorf("unknown retry target %s", op)
+		}
+	}
+	return policies, nil
 }
