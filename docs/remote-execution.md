@@ -1,5 +1,7 @@
 # Places, ports and remote transition executors
 
+See [mutual HTTPS](https.md) for the TLS plugin, role certificates, callback restrictions and rotation.
+
 The first distributed execution path uses one in-memory authority for a graph instance and independently running executor binaries. The authority reserves inputs and outputs, invokes an executor, validates its proposed result, and commits the entire firing. Executors have no API for mutating the authoritative marking. The linker and authority currently remain Go implementations; making every component independently replaceable across languages is still the broader architecture target.
 
 ## Author the graph

@@ -113,3 +113,19 @@ go test -count=1 -v ./examples/education -run '^TestCompensate$'
 The file survives the wait. A mismatch triggers cleanup. A new run with matching text keeps the file. If you omit the rule, the mismatch leaves a file behind.
 
 For a shared service, return a unique reservation ID and cancel by that ID. Make repeated cancellation safe. A crash between writing a file and recording the receipt can still require manual cleanup.
+
+## Renew a live worker certificate
+
+An editor sending unpublished pages needs to know which worker receives them. The worker also needs to verify who requested the work. Renewing a certificate while the worker runs keeps that trust usable as keys expire.
+
+The test starts a loopback worker and runs [clean.mesh](clean.mesh) with `trim` placed remotely. It creates a temporary certificate authority, two distinct identities and a random worker token. No setup or external service is needed.
+
+**Predict** — Can the worker identity act as the caller? Will the worker need a restart after `cert renew`?
+
+```sh
+go test -count=1 -v ./examples/education -run '^TestRenew$'
+```
+
+The caller must use the authority identity. The authenticated call returns `Chapter 1` before and after renewal. A fresh handshake observes a different serial number on the same worker. Changing trust roots still requires a restart.
+
+Go 1.27+ runs the default ML-DSA-65 certificate path. Go 1.24–1.26 explicitly use Ed25519 here. Both paths require hybrid exchange. Older toolchains skip this lesson. For real deployments, keep the signing key off both services and [plan renewals and root changes](../../docs/https.md).

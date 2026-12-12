@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/hex"
 	"fmt"
+	"github.com/cakesmith/meshwork/plugins/https"
 	"io"
 	"net"
 	"net/http"
@@ -27,6 +29,7 @@ type Executor struct {
 
 // Deployment binds canonical transition identities, independently of graph sources.
 type Deployment struct {
+	TLSDir    string `yaml:"tls_dir,omitempty"`
 	Authority struct {
 		Listen    string `yaml:"listen"`
 		Advertise string `yaml:"advertise,omitempty"`
@@ -58,6 +61,7 @@ func LoadDeployment(path string) (Deployment, error) {
 }
 
 type Authority struct {
+	client    *http.Client
 	graph     meshwork.Graph
 	executors map[string]meshwork.Compute
 	server    *http.Server
@@ -73,6 +77,16 @@ type Authority struct {
 // The caller owns Close; the authority is in-memory and has no restart recovery.
 func Prepare(ctx context.Context, g meshwork.Graph, d Deployment, native map[string]meshwork.Compute) (*Authority, error) {
 	a := &Authority{graph: g, executors: map[string]meshwork.Compute{}, inputs: map[string]Value{}}
+	var secure *https.Profile
+	a.client = client
+	if d.TLSDir != "" {
+		var err error
+		secure, err = https.Open(d.TLSDir, https.Authority)
+		if err != nil {
+			return nil, err
+		}
+		a.client = protocolClient(secure.Client)
+	}
 	a.ctx, a.cancel = context.WithCancel(ctx)
 	ok := false
 	defer func() {
@@ -106,6 +120,9 @@ func Prepare(ctx context.Context, g meshwork.Graph, d Deployment, native map[str
 		if e.Type == "http-json" {
 			if err := validBase(e.Endpoint); err != nil {
 				return nil, fmt.Errorf("executor %s: %w", name, err)
+			}
+			if secure != nil && !strings.HasPrefix(e.Endpoint, "https://") {
+				return nil, fmt.Errorf("TLS deployment requires HTTPS executor")
 			}
 			if e.TokenEnv == "" {
 				return nil, fmt.Errorf("executor %s requires token_env", name)
@@ -162,7 +179,7 @@ func Prepare(ctx context.Context, g meshwork.Graph, d Deployment, native map[str
 		capability, exists := caps[name]
 		if !exists {
 			check, cancel := context.WithTimeout(ctx, 10*time.Second)
-			err := exchange(check, http.MethodGet, strings.TrimRight(e.Endpoint, "/")+"/capabilities", secret, nil, &capability)
+			err := exchange(a.client, check, http.MethodGet, strings.TrimRight(e.Endpoint, "/")+"/capabilities", secret, nil, &capability)
 			cancel()
 			if err != nil {
 				return nil, fmt.Errorf("executor %s: %w", name, err)
@@ -205,11 +222,22 @@ func Prepare(ctx context.Context, g meshwork.Graph, d Deployment, native map[str
 				listener.Close()
 				return nil, fmt.Errorf("non-loopback authority requires an advertised URL")
 			}
-			base = "http://" + listener.Addr().String()
+			scheme := "http://"
+			if secure != nil {
+				scheme = "https://"
+			}
+			base = scheme + listener.Addr().String()
 		}
 		if err := validBase(base); err != nil {
 			listener.Close()
 			return nil, fmt.Errorf("authority advertise: %w", err)
+		}
+		if secure != nil {
+			if !strings.HasPrefix(base, "https://") {
+				listener.Close()
+				return nil, fmt.Errorf("TLS requires HTTPS callback")
+			}
+			listener = tls.NewListener(listener, secure.Server)
 		}
 		a.base = strings.TrimRight(base, "/")
 		a.server = &http.Server{Handler: http.HandlerFunc(a.serveInput), ReadHeaderTimeout: 5 * time.Second}
@@ -293,7 +321,7 @@ func (a *Authority) bind(t meshwork.AtomicTransition, endpoint, secret string) m
 			}
 		}()
 		var response Result
-		if err := exchange(ctx, http.MethodPost, strings.TrimRight(endpoint, "/")+"/execute", secret, req, &response); err != nil {
+		if err := exchange(a.client, ctx, http.MethodPost, strings.TrimRight(endpoint, "/")+"/execute", secret, req, &response); err != nil {
 			return nil, err
 		}
 		if response.Protocol != Protocol || response.ID != id {

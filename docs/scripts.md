@@ -139,6 +139,10 @@ This leads to the educational layer's central design rule:
 
 The plan reports the inferred boundary and the fully expanded canonical graph. The second command also shows the HTTP transport bindings that placement adds. This is the escape hatch from concise syntax to exact machine behavior.
 
+## Protect remote operations
+
+Use the [mutual HTTPS guide](https.md) to issue, inspect and rotate certificates and secure both the invocation and input fetch. Plain HTTP examples below are intended for loopback.
+
 ## Move an operation to HTTP
 
 For a temporary loopback worker in the same process:

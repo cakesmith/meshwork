@@ -4,6 +4,7 @@ package remote
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -76,7 +77,15 @@ var client = &http.Client{
 	},
 }
 
-func exchange(ctx context.Context, method, url, secret string, input, output any) error {
+func protocolClient(config *tls.Config) *http.Client {
+	if config == nil {
+		return client
+	}
+	// Reauthenticate on each exchange so a renewed leaf takes effect promptly.
+	return &http.Client{Transport: &http.Transport{TLSClientConfig: config, DisableKeepAlives: true, TLSHandshakeTimeout: 10 * time.Second}, CheckRedirect: client.CheckRedirect}
+}
+
+func exchange(client *http.Client, ctx context.Context, method, url, secret string, input, output any) error {
 	var body io.Reader
 	if input != nil {
 		b, err := json.Marshal(input)
