@@ -1,0 +1,28 @@
+# Learn Meshwork by following a page
+
+Read a line as **inputs → action → outputs**. A question mark marks a public input. An exclamation mark marks a public output. An unmarked name connects steps. Two consumers need two places, so use `copy` to share a value.
+
+From the repository root, run one lesson below or the whole collection with `go test -count=1 -v ./examples/education`. Each exercise builds the real CLI, runs it in a fresh temporary directory and checks the result. Paths and generated values vary. Lines labeled `expected error` show a deliberate failure. Only run examples and commands you trust.
+
+Try predicting what will happen before reading the result. The [script guide](../../docs/scripts.md) covers flags and limits.
+
+## Review a page before releasing it
+
+A reviewer needs to see the draft before deciding. Extracting review into a reusable script should preserve that ordering. A component that waited for every input would leave the reviewer staring at an empty screen.
+
+Compare [inline.mesh](inline.mesh) with [book.mesh](book.mesh). The second calls [review.mesh](review.mesh) through `[review]`.
+
+```text
+?page -> trim -> draft
+draft, ?approval -> [review] -> !preview, !final
+```
+
+**Predict** — If you decline, which output can you still see?
+
+```sh
+go test -count=1 -v ./examples/education -run '^TestReview$'
+```
+
+Both versions show `preview = "Chapter 1"`. Only accepting produces `final`. [automatic.mesh](automatic.mesh) uses the preview to obtain approval from a verifier. It works because only `release` waits for approval.
+
+To make the decision yourself, run `go run ./cmd/meshwork script -trace examples/education/book.mesh "page=  Chapter 1  "`. A typed yes in this exercise checks content only. It establishes no reviewer identity.

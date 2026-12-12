@@ -2,6 +2,24 @@
 
 Meshwork is a toolkit for authoring, executing, and deploying composable, Petri-net style graph systems.
 
+## Learn the model with a script
+
+Start with the [runnable lessons](examples/education/README.md). Each exercise asks you to predict a result and checks it with the CLI.
+
+The experimental educational layer reduces the first lesson to one line:
+
+```text
+?text -> trim -> !result
+```
+
+```sh
+go run ./cmd/meshwork script ./examples/education/clean.mesh "text=  hello  "
+```
+
+Read it as "what it takes, what does the work, what it makes." A question mark exposes an input, an exclamation mark exposes an output, and an ordinary name connects steps. The compiler expands the script into the same typed, 1-safe Meshwork graph used by YAML, Go, and remote executors.
+
+The [educational scripts guide](docs/scripts.md) develops this into parallel work, reusable scripts, human approval, automatic verification, local commands, and HTTP execution. It also states the experiment's deliberate limits.
+
 ## Use the examples
 
 Prerequisite: Go 1.23 or later. The commands below use `go run`, so no installation is required.

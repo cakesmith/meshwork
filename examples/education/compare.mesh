@@ -1,0 +1,3 @@
+?first -> trim -> a
+?second -> trim -> b
+a, b -> equal -> !same
