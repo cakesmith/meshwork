@@ -1,0 +1,3 @@
+[
+  {"Step":"/script/steps/s1", "Command":["./staging.exe", "undo"]}
+]

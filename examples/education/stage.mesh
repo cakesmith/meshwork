@@ -1,0 +1,2 @@
+?page -> ["./staging.exe", "save"] -> staged
+staged, ?reference -> verify -> !approved
