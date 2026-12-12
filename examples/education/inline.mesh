@@ -1,0 +1,3 @@
+?page -> trim -> draft
+draft -> copy -> !preview, held
+held, ?approval -> release -> !final
