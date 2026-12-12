@@ -142,6 +142,7 @@ func runScript(ctx context.Context, args []string, in io.Reader, out, log io.Wri
 	flags.SetOutput(io.Discard)
 	var retries stringFlags
 	flags.Var(&retries, "retry", "OPERATION=TOTAL_ATTEMPTS, safe-to-repeat operations only")
+	stream := flags.Bool("stream", false, "read one complete JSON input object per line")
 	stateDir := flags.String("state", "", "save or resume a wait in a private run directory")
 	planOnly := flags.Bool("plan", false, "print the expanded graph without executing")
 	trace := flags.Bool("trace", false, "print committed operations to stderr")
@@ -207,7 +208,10 @@ func runScript(ctx context.Context, args []string, in io.Reader, out, log io.Wri
 	if err != nil {
 		return err
 	}
-	if *stateDir == "" && len(initial) == 0 && len(plan.Boundary.Inputs) == 1 {
+	if *stream && (*stateDir != "" || len(initial) > 0) {
+		return fmt.Errorf("-stream expects complete records on stdin, without -state or arguments")
+	}
+	if !*stream && *stateDir == "" && len(initial) == 0 && len(plan.Boundary.Inputs) == 1 {
 		data, err := io.ReadAll(in)
 		if err != nil {
 			return err
@@ -260,22 +264,29 @@ func runScript(ctx context.Context, args []string, in io.Reader, out, log io.Wri
 	}
 	reader := bufio.NewReader(in)
 	shown := map[string]bool{}
-	session := meshscript.NewSession(plan, runtime, func(transition meshwork.AtomicTransition) {
-		if !*trace {
-			return
+	newSession := func() *meshscript.Session {
+		session := meshscript.NewSession(plan, runtime, func(transition meshwork.AtomicTransition) {
+			if !*trace {
+				return
+			}
+			where := "local"
+			if deployment.Transitions[transition.Name] != "" {
+				where = "http-json"
+			}
+			_, _ = fmt.Fprintf(log, "committed %s [%s]\n", transition.Implementation, where)
+		})
+		session.Retry = policies
+		if *trace {
+			session.OnRetry = func(name string, next int, delay time.Duration) {
+				fmt.Fprintf(log, "retry %s attempt %d in %s\n", name, next, delay)
+			}
 		}
-		where := "local"
-		if deployment.Transitions[transition.Name] != "" {
-			where = "http-json"
-		}
-		_, _ = fmt.Fprintf(log, "committed %s [%s]\n", transition.Implementation, where)
-	})
-	session.Retry = policies
-	if *trace {
-		session.OnRetry = func(name string, next int, delay time.Duration) {
-			fmt.Fprintf(log, "retry %s attempt %d in %s\n", name, next, delay)
-		}
+		return session
 	}
+	if *stream {
+		return streamRecords(ctx, plan, runtime, newSession, in, out)
+	}
+	session := newSession()
 	var store *waitStore
 	if *stateDir != "" {
 		store, err = openWait(*stateDir, *endpoint)

@@ -65,3 +65,19 @@ go test -count=1 -v ./examples/education -run '^TestRetry$'
 The trace shows one trim, an unavailable index, then `retry /script/steps/s2 attempt 2 in 100ms`. The second lookup returns `Chapter 1`. The count includes the first attempt.
 
 Remove the retry flag in [the exercise](retry_test.go) to see the failure surface immediately. Choose a retry only if repeating the operation is safe. A timeout could mean a payment was accepted and its reply was lost.
+
+## Check a stream of scanned pages
+
+A scanner keeps producing pages. Reusing one runtime avoids launching a process for every page. Requiring a complete pair per record prevents a missing reference from shifting all subsequent comparisons.
+
+The [three records](pages.ndjson) use the same [reconciliation script](reconcile.mesh) as the wait lesson. Run it with `-stream` and compare the last character of the second scan with its reference.
+
+**Predict** — Does a mismatch stop the third page from being checked?
+
+```sh
+go test -count=1 -v ./examples/education -run '^TestStream$'
+```
+
+The first run prints `true`, `false`, `true` in order. A mismatch is a valid result. The exercise then drops a required field from record 2. Only record 1 produces output before the error. EOF ends the stream.
+
+To feed your own records in PowerShell, try `Get-Content examples/education/pages.ndjson | go run ./cmd/meshwork script -stream examples/education/reconcile.mesh`. In a POSIX shell, use `go run ./cmd/meshwork script -stream examples/education/reconcile.mesh < examples/education/pages.ndjson`.
