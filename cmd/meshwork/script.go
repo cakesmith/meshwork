@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cakesmith/meshwork/meshwork"
+	"github.com/cakesmith/meshwork/plugins/https"
 	"github.com/cakesmith/meshwork/plugins/remote"
 	meshscript "github.com/cakesmith/meshwork/script"
 )
@@ -150,6 +151,7 @@ func runScript(ctx context.Context, args []string, in io.Reader, out, log io.Wri
 	stateDir := flags.String("state", "", "save or resume a wait in a private run directory")
 	planOnly := flags.Bool("plan", false, "print the expanded graph without executing")
 	trace := flags.Bool("trace", false, "print committed operations to stderr")
+	tlsDir := flags.String("tls", "", "mutual TLS identity directory")
 	remoteOperation := flags.String("remote", "", "execute every occurrence of OPERATION over HTTP")
 	endpoint := flags.String("endpoint", "", "existing script-worker origin")
 	listen := flags.String("authority-listen", "127.0.0.1:0", "authority input listen address")
@@ -181,6 +183,13 @@ func runScript(ctx context.Context, args []string, in io.Reader, out, log io.Wri
 		Executors:       map[string]remote.Executor{"local": {Type: "native"}},
 		Transitions:     map[string]string{},
 	}
+	if *tlsDir != "" && (*endpoint == "" || !strings.HasPrefix(*endpoint, "https://")) {
+		return fmt.Errorf("-tls requires an explicit HTTPS -endpoint")
+	}
+	if strings.HasPrefix(*endpoint, "https://") && *tlsDir == "" {
+		return fmt.Errorf("HTTPS worker requires -tls for mutual authentication and callbacks")
+	}
+	deployment.TLSDir = *tlsDir
 	deployment.Authority.Listen = *listen
 	deployment.Authority.Advertise = *advertise
 	if *endpoint != "" && *remoteOperation == "" {
@@ -553,6 +562,8 @@ func runScriptWorker(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("script-worker", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	listen := flags.String("listen", "127.0.0.1:8081", "worker listen address")
+	tlsDir := flags.String("tls", "", "worker mutual TLS identity directory")
+	origin := flags.String("authority-origin", "", "only accepted HTTPS callback origin")
 	var operations stringFlags
 	flags.Var(&operations, "operation", "educational built-in operation to export (repeatable)")
 	if err := flags.Parse(args); err != nil {
@@ -570,19 +581,41 @@ func runScriptWorker(ctx context.Context, args []string) error {
 		}
 		exports[operation] = implementation
 	}
-	handler, err := remote.ExecutorHandler(exports, os.Getenv(scriptWorkerTokenEnv))
+	var handler http.Handler
+	var profile *https.Profile
+	var err error
+	if *tlsDir != "" {
+		profile, err = https.Open(*tlsDir, https.Worker)
+		if err != nil {
+			return err
+		}
+		handler, err = remote.SecureExecutorHandler(exports, os.Getenv(scriptWorkerTokenEnv), profile, *origin)
+	} else {
+		if *origin != "" {
+			return fmt.Errorf("-authority-origin requires -tls")
+		}
+		handler, err = remote.ExecutorHandler(exports, os.Getenv(scriptWorkerTokenEnv))
+	}
 	if err != nil {
 		return err
 	}
-	server := &http.Server{Addr: *listen, Handler: handler, ReadHeaderTimeout: 5 * time.Second}
-	go func() {
-		<-ctx.Done()
-		_ = server.Close()
-	}()
-	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	ln, err := net.Listen("tcp", *listen)
+	if err != nil {
 		return err
 	}
-	return nil
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
+	stop := context.AfterFunc(ctx, func() { _ = server.Close() })
+	defer stop()
+	if profile != nil {
+		server.TLSConfig = profile.Server
+		err = server.ServeTLS(ln, "", "")
+	} else {
+		err = server.Serve(ln)
+	}
+	if err == http.ErrServerClosed {
+		return nil
+	}
+	return err
 }
 
 func retryPolicies(plan meshscript.Plan, settings []string) (map[string]meshscript.RetryPolicy, error) {
