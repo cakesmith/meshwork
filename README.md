@@ -4,6 +4,8 @@ Meshwork is a toolkit for authoring, executing, and deploying composable, Petri-
 
 ## Learn the model with a script
 
+Start with the [runnable lessons](examples/education/README.md). Each exercise asks you to predict a result and checks it with the CLI.
+
 The experimental educational layer reduces the first lesson to one line:
 
 ```text
