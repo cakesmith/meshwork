@@ -24,6 +24,8 @@ A finite scenario supplies a marking and expected output. The CLI can execute th
 
 A singular scenario using `input: stdin` and `output: stdout` is a persistent NDJSON adapter. Graph source places accept stdin frames, graph sink places emit stdout frames, and the parent process owns shutdown and resource limits. It is intentionally not a network service or general scheduler.
 
+The experimental [educational script layer](scripts.md) compiles a small arrow syntax into this same canonical graph. It expands sibling-script composition before checking its finite acyclic execution contract, then uses the existing runtime and remote executor protocol. It introduces no second execution model.
+
 ## Boundaries
 
-Meshwork currently has no automatic retries, distributed scheduler, cloud adapter, UI, dynamic Go loading, immutable revisions, cross-language numeric normalization, or general cyclic/reactive scheduling. Scenarios fire transitions at most once. See [distributed authoring](linker.md), [timing](timing.md), and the [usage walkthrough](../README.md).
+Meshwork currently has no automatic retries, distributed scheduler, cloud adapter, UI, dynamic Go loading, immutable revisions, cross-language numeric normalization, or general cyclic/reactive scheduling. Scenarios and educational scripts fire transitions at most once. See [distributed authoring](linker.md), [educational scripts](scripts.md), [timing](timing.md), and the [usage walkthrough](../README.md).

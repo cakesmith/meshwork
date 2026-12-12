@@ -1,0 +1,3 @@
+?page -> trim -> draft
+draft, approval -> [review] -> preview, !final
+preview, ?expected -> verify -> approval

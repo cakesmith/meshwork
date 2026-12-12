@@ -1,0 +1,2 @@
+?page -> trim -> draft
+draft, ?approval -> [review] -> !preview, !final

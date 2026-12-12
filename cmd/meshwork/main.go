@@ -62,11 +62,17 @@ func runInput(args []string, in io.Reader, out io.Writer) error {
 
 func runInputContext(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: meshwork discover|link|validate|import [options] [ROOT|FILE ...]; meshwork execute --scenario FILE [options]; meshwork diff BEFORE AFTER [--format text|json] [--yed]")
+		return fmt.Errorf("usage: meshwork discover|link|validate|import [options] [ROOT|FILE ...]; meshwork execute --scenario FILE [options]; meshwork diff BEFORE AFTER [--format text|json] [--yed]; meshwork script [options] FILE [name=value ...]")
 	}
 	command := args[0]
 	if command == "diff" {
 		return runDiff(args[1:], out)
+	}
+	if command == "script" {
+		return runScript(ctx, args[1:], in, out, os.Stderr)
+	}
+	if command == "script-worker" {
+		return runScriptWorker(ctx, args[1:])
 	}
 	if command != "discover" && command != "link" && command != "validate" && command != "import" && command != "execute" {
 		return fmt.Errorf("unknown command %q", command)
