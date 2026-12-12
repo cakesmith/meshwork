@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -143,6 +144,8 @@ func runScript(ctx context.Context, args []string, in io.Reader, out, log io.Wri
 	var retries stringFlags
 	flags.Var(&retries, "retry", "OPERATION=TOTAL_ATTEMPTS, safe-to-repeat operations only")
 	stream := flags.Bool("stream", false, "read one complete JSON input object per line")
+	approver := flags.String("approver", "", "public key required for a signed approval")
+	proof := flags.String("proof", "", "signed response for a waiting review")
 	stateDir := flags.String("state", "", "save or resume a wait in a private run directory")
 	planOnly := flags.Bool("plan", false, "print the expanded graph without executing")
 	trace := flags.Bool("trace", false, "print committed operations to stderr")
@@ -207,6 +210,21 @@ func runScript(ctx context.Context, args []string, in io.Reader, out, log io.Wri
 	initial, err := scriptArguments(flags.Args()[1:], plan.Boundary.Inputs)
 	if err != nil {
 		return err
+	}
+	key, policy, err := approvalKey(*approver)
+	if err != nil {
+		return err
+	}
+	if *proof != "" && key == nil {
+		return fmt.Errorf("-proof requires -approver")
+	}
+	if key != nil {
+		if *stateDir == "" || plan.Boundary.Inputs["approval"] != "Approval" || plan.Boundary.Outputs["preview"] != "Text" || *remoteOperation == "release" {
+			return fmt.Errorf("signed review requires -state, public approval and preview, and local release")
+		}
+		if _, ok := initial["approval"]; ok {
+			return fmt.Errorf("raw approval disabled")
+		}
 	}
 	if *stream && (*stateDir != "" || len(initial) > 0) {
 		return fmt.Errorf("-stream expects complete records on stdin, without -state or arguments")
@@ -289,12 +307,22 @@ func runScript(ctx context.Context, args []string, in io.Reader, out, log io.Wri
 	session := newSession()
 	var store *waitStore
 	if *stateDir != "" {
-		store, err = openWait(*stateDir, *endpoint)
+		store, err = openWait(*stateDir, *endpoint+"|"+policy)
 		if err != nil {
 			return err
 		}
 		defer store.close()
+		if *proof != "" && !store.resumed {
+			return fmt.Errorf("proof needs an existing wait")
+		}
 		if store.resumed {
+			if *proof != "" {
+				hash, e := verifyReview(store, key, *proof, time.Now())
+				if e != nil {
+					return e
+				}
+				initial["approval"] = hash
+			}
 			prior, e := session.Restore(store.state.Marking)
 			if e != nil {
 				return e
@@ -345,6 +373,19 @@ func runScript(ctx context.Context, args []string, in io.Reader, out, log io.Wri
 		if store != nil {
 			if err := store.save(session); err != nil {
 				return err
+			}
+			if key != nil && name == "approval" {
+				req, e := reviewFor(store)
+				if e != nil {
+					return e
+				}
+				b, e := json.Marshal(req)
+				if e != nil {
+					return e
+				}
+				if e = os.WriteFile(filepath.Join(store.dir, "request.json"), b, 0600); e != nil {
+					return e
+				}
 			}
 			_, err := fmt.Fprintf(log, "waiting for %s in %s\n", name, *stateDir)
 			return err
