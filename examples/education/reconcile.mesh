@@ -1,0 +1,2 @@
+?scan -> trim -> cleaned
+cleaned, ?reference -> equal -> !matches

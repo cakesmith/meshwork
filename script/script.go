@@ -169,7 +169,11 @@ func (c *compiler) parse(filename string) (graph meshwork.Graph, boundary Bounda
 	if step == 0 {
 		return graph, boundary, fmt.Errorf("%s: empty script", filename)
 	}
-	for name, typ := range types {
+	for _, name := range sortedKeys(types) {
+		typ := types[name]
+		if (produced[name] && boundary.Inputs[name] != "") || (consumed[name] && boundary.Outputs[name] != "") {
+			return graph, boundary, fmt.Errorf("%s: public port %s also has an internal binding", filename, name)
+		}
 		if !produced[name] && boundary.Inputs[name] == "" {
 			return graph, boundary, fmt.Errorf("%s: %s has no producer; expose it with ?", filename, name)
 		}

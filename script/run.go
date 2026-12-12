@@ -38,9 +38,27 @@ func (s *Session) Advance(ctx context.Context) (bool, error) {
 		transition meshwork.AtomicTransition
 		attempt    *meshwork.Attempt
 	}
+	// Snapshot the wave before launching work. A fast completion must
+	// not change the current wave or hide an early public output.
+	available := map[string]bool{}
+	for _, p := range s.runtime.Snapshot() {
+		if p.State == "full" {
+			available[p.Name] = true
+		}
+	}
 	var ready []started
 	for _, transition := range transitions {
 		if s.done[transition.Name] {
+			continue
+		}
+		enabled := true
+		for _, n := range transition.Inputs {
+			if _, ok := available[n]; !ok {
+				enabled = false
+				break
+			}
+		}
+		if !enabled {
 			continue
 		}
 		attempt, err := s.runtime.Start(ctx, transition.Name)
