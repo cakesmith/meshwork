@@ -129,3 +129,25 @@ go test -count=1 -v ./examples/education -run '^TestRenew$'
 The caller must use the authority identity. The authenticated call returns `Chapter 1` before and after renewal. A fresh handshake observes a different serial number on the same worker. Changing trust roots still requires a restart.
 
 Go 1.27+ runs the default ML-DSA-65 certificate path. Go 1.24–1.26 explicitly use Ed25519 here. Both paths require hybrid exchange. Older toolchains skip this lesson. For real deployments, keep the signing key off both services and [plan renewals and root changes](../../docs/https.md).
+
+## Call a tool installed on another machine
+
+A laptop can use a tool installed on a worker without knowing its path or installing its dependencies. The worker operator decides which programs and arguments are available. The script only needs an operation name.
+
+[uppercase.mesh](uppercase.mesh) contains the whole client script.
+
+```text
+?text -> uppercase -> !result
+```
+
+The exercise builds a [small text filter](upper/main.go) and writes its absolute path into a private copy of the worker manifest. It uses the same two HTTPS roles and toolchain requirements as the renewal lesson.
+
+**Predict** — Will `$title` expand as a variable? Can this same caller also ask the worker to run `trim`?
+
+```sh
+go test -count=1 -v ./examples/education -run '^TestExport$'
+```
+
+The worker returns `CHAPTER $TITLE`. The program reads the page on stdin as data. A request for `trim` fails before execution because this worker exports only `uppercase`.
+
+To try a different filter, change the worker’s [manifest](exports.json) and restart the worker. Keep the script unchanged if the contract still holds. [The operator guide](../../docs/command-exports.md) shows the two-terminal version and explains why programs still need OS isolation and resource limits.
