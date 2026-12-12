@@ -198,7 +198,7 @@ It does not yet provide:
 - cycles within a record or dynamic graph structure
 - crash recovery for in-flight commands
 - automatic retries without an explicit policy
-- external-effect rollback
+- automatic reversal of arbitrary external effects
 - schemas beyond nominal token types
 - organizational identity enrollment or revocation services
 - arbitrary remote executable discovery
@@ -255,3 +255,15 @@ Run key generation and signing on the reviewer's machine. The example uses relat
 ```
 
 Check the displayed preview, run and plan before typing yes. The request includes the plaintext preview. Protect it during transfer. A signature authenticates control of the enrolled key. The host checks a domain-separated message covering the preview, random run ID, plan, approval port and signing time. Proofs are valid for 24 hours with synchronized clocks. A different key, missing policy, stale proof or raw approval cannot resume a signed wait. The local release operation checks content again. The caller must enforce this mode at launch and protect the state directory. The plain interactive example remains a demonstration. Use a new run to change signer policy.
+
+## Compensate a committed external effect
+
+Pass `-compensate undo.json` to opt in. Select exact steps from `-plan`. For a transition that reserves inventory and returns a reservation ID, a rule might be
+
+```json
+[{"Step":"/script/steps/s1","Command":["./cancel-reservation"]}]
+```
+
+The trusted local executable receives a JSON receipt on stdin with `Step` and `Outputs` keyed by local port. Return an effect-specific identifier from the forward action. Undo only resources owned by that receipt. A terminal execution failure triggers compensations in reverse dependency order, with a 30-second deadline per command. Independent siblings have no defined commit order. Undo failures are reported alongside the original failure and remaining commands still run. Make handlers idempotent.
+
+A saved wait retains receipts and pins the rule file digest. A completed stream record is final before output delivery. A failed record compensates only its own committed actions. Automatic retry of a compensated step is rejected. An interrupted process, an effect whose response was lost, an effect inside a failed step and failed compensation all require reconciliation. This mechanism cannot make arbitrary external systems transactional.

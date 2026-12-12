@@ -15,7 +15,7 @@ import (
 
 // A line is one complete record, including every input to a join. Process
 // records sequentially so a slow writer applies backpressure to the reader.
-func streamRecords(ctx context.Context, plan script.Plan, r *meshwork.Runtime, newSession func() *script.Session, in io.Reader, out io.Writer) error {
+func streamRecords(ctx context.Context, plan script.Plan, r *meshwork.Runtime, newSession func() *script.Session, in io.Reader, out io.Writer, undo *compensation, log io.Writer) error {
 	if closer, ok := in.(io.ReadCloser); ok {
 		stop := context.AfterFunc(ctx, func() { _ = closer.Close() })
 		defer stop()
@@ -40,12 +40,14 @@ func streamRecords(ctx context.Context, plan script.Plan, r *meshwork.Runtime, n
 		for !session.Complete() {
 			advanced, err := session.Advance(ctx)
 			if err != nil {
-				return fmt.Errorf("record %d: %w", line, err)
+				return undo.rollback(ctx, fmt.Errorf("record %d: %w", line, err), log)
 			}
 			if !advanced {
-				return fmt.Errorf("record %d stalled", line)
+				return undo.rollback(ctx, fmt.Errorf("record %d stalled", line), log)
 			}
 		}
+		// Each completed record is independent of subsequent errors.
+		undo.pending = nil
 		result := map[string]json.RawMessage{}
 		for n := range plan.Boundary.Outputs {
 			tok, ok, err := r.Take("/script/" + n)

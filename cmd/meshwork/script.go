@@ -138,9 +138,10 @@ func scriptCommand(argv []string) meshwork.Compute {
 	}
 }
 
-func runScript(ctx context.Context, args []string, in io.Reader, out, log io.Writer) error {
+func runScript(ctx context.Context, args []string, in io.Reader, out, log io.Writer) (runErr error) {
 	flags := flag.NewFlagSet("script", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
+	undoFile := flags.String("compensate", "", "trusted JSON undo rules by step")
 	var retries stringFlags
 	flags.Var(&retries, "retry", "OPERATION=TOTAL_ATTEMPTS, safe-to-repeat operations only")
 	stream := flags.Bool("stream", false, "read one complete JSON input object per line")
@@ -164,6 +165,10 @@ func runScript(ctx context.Context, args []string, in io.Reader, out, log io.Wri
 		return err
 	}
 	policies, err := retryPolicies(plan, retries)
+	if err != nil {
+		return err
+	}
+	undo, err := loadCompensation(*undoFile, plan, policies)
 	if err != nil {
 		return err
 	}
@@ -284,6 +289,7 @@ func runScript(ctx context.Context, args []string, in io.Reader, out, log io.Wri
 	shown := map[string]bool{}
 	newSession := func() *meshscript.Session {
 		session := meshscript.NewSession(plan, runtime, func(transition meshwork.AtomicTransition) {
+			undo.record(transition, runtime)
 			if !*trace {
 				return
 			}
@@ -302,12 +308,12 @@ func runScript(ctx context.Context, args []string, in io.Reader, out, log io.Wri
 		return session
 	}
 	if *stream {
-		return streamRecords(ctx, plan, runtime, newSession, in, out)
+		return streamRecords(ctx, plan, runtime, newSession, in, out, undo, log)
 	}
 	session := newSession()
 	var store *waitStore
 	if *stateDir != "" {
-		store, err = openWait(*stateDir, *endpoint+"|"+policy)
+		store, err = openWait(*stateDir, *endpoint+"|"+policy+undo.policy)
 		if err != nil {
 			return err
 		}
@@ -343,6 +349,7 @@ func runScript(ctx context.Context, args []string, in io.Reader, out, log io.Wri
 			for n := range prior {
 				initial[n] = ""
 			}
+			undo.pending = store.state.Pending
 			if err := store.claim(); err != nil {
 				return err
 			}
@@ -355,6 +362,13 @@ func runScript(ctx context.Context, args []string, in io.Reader, out, log io.Wri
 			}
 		}
 	}
+	// Once a resume is claimed, a terminal error compensates its
+	// successful effects, including those from earlier saved waits.
+	defer func() {
+		if runErr != nil && len(undo.pending) > 0 {
+			runErr = undo.rollback(ctx, runErr, log)
+		}
+	}()
 	for !session.Complete() {
 		progress, err := session.Advance(ctx)
 		if err != nil {
@@ -371,9 +385,12 @@ func runScript(ctx context.Context, args []string, in io.Reader, out, log io.Wri
 			return fmt.Errorf("script stalled with every public input supplied")
 		}
 		if store != nil {
+			store.state.Pending = undo.pending
 			if err := store.save(session); err != nil {
 				return err
 			}
+			// A durable wait now owns these receipts even if printing fails.
+			undo.pending = nil
 			if key != nil && name == "approval" {
 				req, e := reviewFor(store)
 				if e != nil {
