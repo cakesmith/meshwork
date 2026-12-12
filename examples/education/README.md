@@ -81,3 +81,19 @@ go test -count=1 -v ./examples/education -run '^TestStream$'
 The first run prints `true`, `false`, `true` in order. A mismatch is a valid result. The exercise then drops a required field from record 2. Only record 1 produces output before the error. EOF ends the stream.
 
 To feed your own records in PowerShell, try `Get-Content examples/education/pages.ndjson | go run ./cmd/meshwork script -stream examples/education/reconcile.mesh`. In a POSIX shell, use `go run ./cmd/meshwork script -stream examples/education/reconcile.mesh < examples/education/pages.ndjson`.
+
+## Sign one specific review
+
+Two publication jobs may contain identical text. Signing the page alone would let someone reuse that approval for the other job. Binding the signature to the run and plan preserves the scope of the editor’s decision.
+
+This exercise reuses [book.mesh](book.mesh) unchanged. It creates a temporary editor key, starts two saved reviews and signs only the first request. It uses ML-DSA-65 on Go 1.27+ and explicitly chooses Ed25519 on older toolchains.
+
+**Predict** — Both previews say `Chapter 1`. Which job can use the proof?
+
+```sh
+go test -count=1 -v ./examples/education -run '^TestSignedReview$'
+```
+
+The second job rejects it and emits no final text. The first accepts it and prints `final = "Chapter 1"`. Its preview was already delivered before the wait.
+
+The lesson supplies `yes` to a disposable signer for repeatability. In [a real review](../../docs/scripts.md#require-a-signature-for-a-saved-review), enroll the editor’s public key independently. The editor should inspect the preview, run and plan on a separate machine and keep the private key there. The signature proves possession of the enrolled key. It cannot establish who controlled that key by itself.

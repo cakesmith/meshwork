@@ -200,7 +200,7 @@ It does not yet provide:
 - automatic retries without an explicit policy
 - external-effect rollback
 - schemas beyond nominal token types
-- authenticated human approval
+- organizational identity enrollment or revocation services
 - arbitrary remote executable discovery
 
 The session driver waits for every operation in a ready wave before advancing. A slow independent operation can therefore delay observation of a faster sibling. The runtime still commits each operation independently.
@@ -242,3 +242,16 @@ printf '%s\n' '{"first":" a ","second":"a"}' '{"first":"a","second":"b"}' | ./me
 ```
 
 Each line supplies exactly one string per public input. Expect `{"same":true}` then `{"same":false}`. A single authority and marking serve all records. Each new record starts after all previous outputs have been drained and written. A slow consumer applies backpressure. EOF completes the stream. Interrupting the CLI closes the input. Malformed, incomplete, duplicate or oversized input (4 MiB line limit) and execution errors stop the stream. Prior records remain committed. Use `-state` separately for interactive waits.
+
+## Require a signature for a saved review
+
+Run key generation and signing on the reviewer's machine. The example uses relative paths to show which files move. Enroll the public key through a trusted channel. Keep the private key off the execution host. Go 1.27+ builds default to ML-DSA-65. Use `-algorithm ed25519` for explicit classical compatibility.
+
+```sh
+./meshwork.exe approval keygen -dir alice
+./meshwork.exe script -state job1 -approver alice/public.pem examples/education/book.mesh page=proposal
+./meshwork.exe approval sign -key alice/private.pem -request job1/request.json -out proof.json
+./meshwork.exe script -state job1 -approver alice/public.pem -proof proof.json examples/education/book.mesh
+```
+
+Check the displayed preview, run and plan before typing yes. The request includes the plaintext preview. Protect it during transfer. A signature authenticates control of the enrolled key. The host checks a domain-separated message covering the preview, random run ID, plan, approval port and signing time. Proofs are valid for 24 hours with synchronized clocks. A different key, missing policy, stale proof or raw approval cannot resume a signed wait. The local release operation checks content again. The caller must enforce this mode at launch and protect the state directory. The plain interactive example remains a demonstration. Use a new run to change signer policy.

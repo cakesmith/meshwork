@@ -68,6 +68,9 @@ func runInputContext(ctx context.Context, args []string, in io.Reader, out io.Wr
 	if command == "diff" {
 		return runDiff(args[1:], out)
 	}
+	if command == "approval" {
+		return runApproval(ctx, args[1:], in, out)
+	}
 	if command == "script" {
 		return runScript(ctx, args[1:], in, out, os.Stderr)
 	}
