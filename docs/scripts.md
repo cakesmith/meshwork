@@ -195,7 +195,7 @@ This first layer supports:
 
 It does not yet provide:
 
-- cycles, recurring streams, or dynamic graph structure
+- cycles within a record or dynamic graph structure
 - crash recovery for in-flight commands
 - automatic retries without an explicit policy
 - external-effect rollback
@@ -234,3 +234,11 @@ Only one process can own the run. A completed run cannot be reused. After an une
 ## Retry a repeatable operation
 
 `meshwork script -retry trim=3 -trace examples/education/clean.mesh text=hello` allows up to three attempts including the first. Repeat the flag to select other operations. Use a transition name from `-plan` to target one instance, including a local command. By selecting it you assert that repeating the effect is safe even when a remote response was lost. The CLI retries operation failures with exponential delays from 100 ms capped at 30 seconds. Cancellation interrupts a delay. Verification and release decisions are excluded. The Go session accepts a per-transition error predicate for finer control. Exhaustion ends the session.
+
+## Run an ongoing stream
+
+```sh
+printf '%s\n' '{"first":" a ","second":"a"}' '{"first":"a","second":"b"}' | ./meshwork.exe script -stream examples/education/compare.mesh
+```
+
+Each line supplies exactly one string per public input. Expect `{"same":true}` then `{"same":false}`. A single authority and marking serve all records. Each new record starts after all previous outputs have been drained and written. A slow consumer applies backpressure. EOF completes the stream. Interrupting the CLI closes the input. Malformed, incomplete, duplicate or oversized input (4 MiB line limit) and execution errors stop the stream. Prior records remain committed. Use `-state` separately for interactive waits.
