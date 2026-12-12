@@ -197,7 +197,7 @@ It does not yet provide:
 
 - cycles, recurring streams, or dynamic graph structure
 - crash recovery for in-flight commands
-- automatic retries
+- automatic retries without an explicit policy
 - external-effect rollback
 - schemas beyond nominal token types
 - authenticated human approval
@@ -230,3 +230,7 @@ Choose a new directory per run. These commands run in separate processes.
 At a missing input, Meshwork writes a private checkpoint, reports the wait on stderr and exits successfully. The second invocation restores committed steps and typed tokens, including private places. Already printed outputs stay suppressed. Use the same script and placement. The CLI checks a plan fingerprint and a checksum. Protect the directory like the data it contains. Checksums detect corruption and offer no protection against an attacker who can write state.
 
 Only one process can own the run. A completed run cannot be reused. After an unexpected exit during execution, inspect the lock and claimed state and reconcile external effects before starting another run. This is a local filesystem protocol for explicit waits. It provides no automatic recovery from a crash mid-command or guarantees about stdout delivery.
+
+## Retry a repeatable operation
+
+`meshwork script -retry trim=3 -trace examples/education/clean.mesh text=hello` allows up to three attempts including the first. Repeat the flag to select other operations. Use a transition name from `-plan` to target one instance, including a local command. By selecting it you assert that repeating the effect is safe even when a remote response was lost. The CLI retries operation failures with exponential delays from 100 ms capped at 30 seconds. Cancellation interrupts a delay. Verification and release decisions are excluded. The Go session accepts a per-transition error predicate for finer control. Exhaustion ends the session.
