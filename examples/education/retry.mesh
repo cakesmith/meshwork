@@ -1,0 +1,2 @@
+?page -> trim -> query
+query -> ["./lookup.exe"] -> !entry
