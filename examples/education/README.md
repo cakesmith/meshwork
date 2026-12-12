@@ -97,3 +97,19 @@ go test -count=1 -v ./examples/education -run '^TestSignedReview$'
 The second job rejects it and emits no final text. The first accepts it and prints `final = "Chapter 1"`. Its preview was already delivered before the wait.
 
 The lesson supplies `yes` to a disposable signer for repeatability. In [a real review](../../docs/scripts.md#require-a-signature-for-a-saved-review), enroll the editor’s public key independently. The editor should inspect the preview, run and plan on a separate machine and keep the private key there. The signature proves possession of the enrolled key. It cannot establish who controlled that key by itself.
+
+## Undo a staged file after a failed check
+
+Restoring graph state cannot remove a file a command already wrote. A recorded receipt gives a later failure a way to clean up that specific effect, even after a saved wait.
+
+[stage.mesh](stage.mesh) saves a page, then waits for a reference. [undo.json](undo.json) names the step and its undo command. The [helper](staging/main.go) works in a private temporary directory and checks the recorded text before removing the file.
+
+**Predict** — Will the file survive the wait, a mismatch and a successful comparison?
+
+```sh
+go test -count=1 -v ./examples/education -run '^TestCompensate$'
+```
+
+The file survives the wait. A mismatch triggers cleanup. A new run with matching text keeps the file. If you omit the rule, the mismatch leaves a file behind.
+
+For a shared service, return a unique reservation ID and cancel by that ID. Make repeated cancellation safe. A crash between writing a file and recording the receipt can still require manual cleanup.

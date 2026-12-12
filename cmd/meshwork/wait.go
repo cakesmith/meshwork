@@ -14,6 +14,7 @@ import (
 // A waiting file is consumed before work starts. An interrupted run never
 // silently repeats commands. This protocol assumes a private local directory.
 type waitState struct {
+	Pending []receipt
 	Run     string
 	Marking script.Checkpoint
 	Policy  string
