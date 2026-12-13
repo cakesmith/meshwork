@@ -60,6 +60,7 @@ func TestLogicTruthTables(t *testing.T) {
 					if arch == "/logic/not" {
 						delete(g.References[0].Bindings, "B")
 						g.Places = []Place{{"A", "Bool"}, {"Q", "Bool"}}
+						g.Boundary.Inputs = []string{"A"}
 						delete(values, "/test/B")
 						want = !a
 					}
@@ -158,9 +159,9 @@ func TestInvalidGraphs(t *testing.T) {
 		change         func(*Graph, *Library)
 	}{
 		{"type conflict", "incompatible place", func(g *Graph, l *Library) { g.Places = append(g.Places, Place{"A", "Image"}) }},
-		{"place transition collision", "name used", func(g *Graph, l *Library) { g.Places = append(g.Places, Place{"or/nand/nand", "Bool"}) }},
+		{"place transition collision", "internal transition", func(g *Graph, l *Library) { g.Places = append(g.Places, Place{"or/nand/nand", "Bool"}) }},
 		{"unknown graph", "unknown graph", func(g *Graph, l *Library) { g.References[0].Graph = "/unknown" }},
-		{"unknown binding", "unknown object", func(g *Graph, l *Library) { g.References[0].Bindings["missing"] = "A" }},
+		{"unknown binding", "does not expose", func(g *Graph, l *Library) { g.References[0].Bindings["missing"] = "A" }},
 		{"duplicate input arc", "duplicate arc", func(g *Graph, l *Library) {
 			g.References[0].Graph = "/logic/nand"
 			g.References[0].Bindings["B"] = "A"
@@ -197,6 +198,121 @@ func TestInvalidGraphs(t *testing.T) {
 	}
 	if err := r.AddPlace(Place{"/t", "Bool"}); err == nil {
 		t.Fatal("accepted node kind collision")
+	}
+}
+
+func TestSealedGraphExposesOnlyItsBoundary(t *testing.T) {
+	child := Graph{
+		Boundary: &Boundary{Inputs: []string{"input"}, Outputs: []string{"output"}},
+		Places:   []Place{{"input", "Text"}, {"private", "Text"}, {"output", "Text"}},
+		Transitions: []AtomicTransition{
+			{Name: "prepare", Implementation: "prepare", Inputs: []string{"input"}, Outputs: []string{"private"}, InputPorts: []string{"input"}, OutputPorts: []string{"output"}},
+			{Name: "finish", Implementation: "finish", Inputs: []string{"private"}, Outputs: []string{"output"}, InputPorts: []string{"input"}, OutputPorts: []string{"output"}},
+		},
+	}
+	library := Library{Graphs: map[string]Graph{"/child": child}}
+	root := Graph{
+		Places: []Place{{"in", "Text"}, {"out", "Text"}, {"observed", "Text"}},
+		References: []Reference{{Graph: "/child", Namespace: "unit", Bindings: map[string]string{
+			"input": "in", "output": "out",
+		}}},
+		Transitions: []AtomicTransition{{Name: "observe", Implementation: "observe", Inputs: []string{"unit/private"}, Outputs: []string{"observed"}, InputPorts: []string{"input"}, OutputPorts: []string{"output"}}},
+	}
+	if _, err := library.Flatten(root, "/root"); err == nil || !strings.Contains(err.Error(), "internal place /child/private is coupled") {
+		t.Fatalf("caller reached sealed internal place: %v", err)
+	}
+	root.Transitions = nil
+	root.References[0].Bindings["prepare"] = "replacement"
+	if _, err := library.Flatten(root, "/root"); err == nil || !strings.Contains(err.Error(), "does not expose /child/prepare") {
+		t.Fatalf("caller rebound sealed transition: %v", err)
+	}
+	root.Boundary = &Boundary{Inputs: []string{"in"}, Outputs: []string{"out"}}
+	root.Places = []Place{{"in", "Text"}, {"out", "Text"}}
+	root.References[0].Bindings = map[string]string{"input": "in", "output": "out"}
+	flat, err := library.Flatten(root, "/root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pass := func(_ context.Context, input map[string]Token) (map[string]Token, error) {
+		return map[string]Token{"output": input["input"]}, nil
+	}
+	runtime, err := flat.Instantiate(map[string]Compute{"prepare": pass, "finish": pass})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _ := NewToken("Text", "page")
+	if err := runtime.Put("/root/unit/private", token); err == nil || !strings.Contains(err.Error(), "does not expose input") {
+		t.Fatalf("host wrote sealed internal place: %v", err)
+	}
+	if err := runtime.Put("/root/in", token); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.Fire(context.Background(), "/root/unit/prepare"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := runtime.Take("/root/unit/private"); err == nil || !strings.Contains(err.Error(), "does not expose output") {
+		t.Fatalf("host drained sealed internal place: %v", err)
+	}
+	root.Boundary = nil
+	root.Places = append(root.Places, Place{"second", "Text"})
+	root.References = append(root.References, Reference{Graph: "/child", Namespace: "other", Bindings: map[string]string{
+		"input": "unit/private", "output": "second",
+	}})
+	if _, err := library.Flatten(root, "/root"); err == nil || (!strings.Contains(err.Error(), "reaches internal object") && !strings.Contains(err.Error(), "coupled to its caller")) {
+		t.Fatalf("one component bound to another component's internals: %v", err)
+	}
+	root.References = root.References[:1]
+
+	open := child
+	open.Boundary = nil
+	library.Graphs["/child"] = open
+	root.References[0].Bindings = map[string]string{"input": "in", "private": "observed", "output": "out"}
+	if _, err := library.Flatten(root, "/root"); err != nil {
+		t.Fatal("open graph lost legacy composition:", err)
+	}
+}
+
+func TestSealedBoundaryMustMatchSourcesAndSinks(t *testing.T) {
+	g := Graph{
+		Boundary:    &Boundary{Inputs: []string{"/input"}, Outputs: []string{"/middle"}},
+		Places:      []Place{{"/input", "Text"}, {"/middle", "Text"}, {"/output", "Text"}},
+		Transitions: []AtomicTransition{{Name: "/work", Implementation: "work", Inputs: []string{"/input"}, Outputs: []string{"/output"}, InputPorts: []string{"input"}, OutputPorts: []string{"output"}}},
+	}
+	if err := g.Validate(); err == nil || !strings.Contains(err.Error(), "output /middle is not produced") {
+		t.Fatalf("accepted false boundary: %v", err)
+	}
+}
+
+func TestSealedBoundarySupportsFeedbackPorts(t *testing.T) {
+	g := Graph{
+		Boundary: &Boundary{Inputs: []string{"/state"}, Outputs: []string{"/state"}},
+		Places:   []Place{{"/state", "Text"}, {"/next", "Text"}},
+		Transitions: []AtomicTransition{
+			{Name: "/forward", Implementation: "pass", Inputs: []string{"/state"}, Outputs: []string{"/next"}, InputPorts: []string{"input"}, OutputPorts: []string{"output"}},
+			{Name: "/feedback", Implementation: "pass", Inputs: []string{"/next"}, Outputs: []string{"/state"}, InputPorts: []string{"input"}, OutputPorts: []string{"output"}},
+		},
+	}
+	if err := g.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	pass := func(_ context.Context, input map[string]Token) (map[string]Token, error) {
+		return map[string]Token{"output": input["input"]}, nil
+	}
+	runtime, err := g.Instantiate(map[string]Compute{"pass": pass})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _ := NewToken("Text", "cycle")
+	if err := runtime.Put("/state", token); err != nil {
+		t.Fatal(err)
+	}
+	for _, transition := range []string{"/forward", "/feedback"} {
+		if err := runtime.Fire(context.Background(), transition); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, ok, err := runtime.Take("/state"); err != nil || !ok || got.Hash != token.Hash {
+		t.Fatalf("feedback output: %+v %t %v", got, ok, err)
 	}
 }
 

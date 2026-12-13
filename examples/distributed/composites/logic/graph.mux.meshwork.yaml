@@ -1,4 +1,5 @@
 namespace: /logic/mux
+boundary: {inputs: [A, B, S], outputs: [Q]}
 places:
   A: Bool
   B: Bool

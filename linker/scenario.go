@@ -84,21 +84,26 @@ func resolveScenarios(s *source, ns string, g meshwork.ExecutableGraph) ([]Scena
 		item := Scenario{Clock: config, Name: c.Name, Graph: ns, Source: location, Marking: map[string]meshwork.Token{}, Expect: map[string]meshwork.Token{}, Input: c.Input, Output: c.Output}
 		if c.Input == "stdin" {
 			item.inputNamespace, item.inputBindings = ns, s.Doc.Bindings
-			producers, consumers := map[string]bool{}, map[string]bool{}
-			for _, t := range g.Transitions {
-				for _, n := range t.Inputs {
-					consumers[n] = true
+			if g.Boundary != nil {
+				item.Ingress = append(item.Ingress, g.Boundary.Inputs...)
+				item.Egress = append(item.Egress, g.Boundary.Outputs...)
+			} else {
+				producers, consumers := map[string]bool{}, map[string]bool{}
+				for _, t := range g.Transitions {
+					for _, n := range t.Inputs {
+						consumers[n] = true
+					}
+					for _, n := range t.Outputs {
+						producers[n] = true
+					}
 				}
-				for _, n := range t.Outputs {
-					producers[n] = true
-				}
-			}
-			for _, p := range g.Places {
-				if !producers[p.Name] {
-					item.Ingress = append(item.Ingress, p.Name)
-				}
-				if !consumers[p.Name] {
-					item.Egress = append(item.Egress, p.Name)
+				for _, p := range g.Places {
+					if !producers[p.Name] {
+						item.Ingress = append(item.Ingress, p.Name)
+					}
+					if !consumers[p.Name] {
+						item.Egress = append(item.Egress, p.Name)
+					}
 				}
 			}
 			sort.Strings(item.Ingress)
@@ -115,6 +120,9 @@ func resolveScenarios(s *source, ns string, g meshwork.ExecutableGraph) ([]Scena
 			if types[n] == "" {
 				return nil, fmt.Errorf("%s: scenario %s references unknown output place %s", location, c.Name, n)
 			}
+			if g.Boundary != nil && !containsName(g.Boundary.Outputs, n) {
+				return nil, fmt.Errorf("%s: scenario %s cannot read sealed internal place %s", location, c.Name, n)
+			}
 			item.Output = n
 		}
 		for i, values := range []map[string]any{c.Marking, c.Expect} {
@@ -129,6 +137,15 @@ func resolveScenarios(s *source, ns string, g meshwork.ExecutableGraph) ([]Scena
 				}
 				if types[n] == "" {
 					return nil, fmt.Errorf("%s: scenario %s references unknown place %s", location, c.Name, n)
+				}
+				if g.Boundary != nil {
+					allowed := g.Boundary.Inputs
+					if i == 1 {
+						allowed = g.Boundary.Outputs
+					}
+					if !containsName(allowed, n) {
+						return nil, fmt.Errorf("%s: scenario %s cannot access sealed internal place %s", location, c.Name, n)
+					}
 				}
 				if _, ok := target[n]; ok {
 					return nil, fmt.Errorf("%s: scenario %s resolves multiple values to %s", location, c.Name, n)
@@ -164,6 +181,9 @@ func resolveScenarios(s *source, ns string, g meshwork.ExecutableGraph) ([]Scena
 				if types[n] == "" {
 					return nil, fmt.Errorf("%s: step references unknown place %s", location, n)
 				}
+				if g.Boundary != nil && !containsName(g.Boundary.Outputs, n) {
+					return nil, fmt.Errorf("%s: step cannot inspect sealed internal place %s", location, n)
+				}
 				if _, ok := step.Expect[n]; ok {
 					return nil, fmt.Errorf("duplicate step expectation %s", n)
 				}
@@ -185,6 +205,15 @@ func resolveScenarios(s *source, ns string, g meshwork.ExecutableGraph) ([]Scena
 		result = append(result, item)
 	}
 	return result, nil
+}
+
+func containsName(names []string, wanted string) bool {
+	for _, name := range names {
+		if name == wanted {
+			return true
+		}
+	}
+	return false
 }
 
 // ResolveInput resolves a stream frame's place name through this scenario's bindings.

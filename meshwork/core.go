@@ -73,6 +73,8 @@ type Runtime struct {
 	clocks      map[string]Clock
 	active      map[uint64]*Attempt
 	changed     chan struct{}
+	ingress     map[string]bool
+	egress      map[string]bool
 	OnError     func(transition string, err error) // called after reservations release
 }
 
@@ -152,6 +154,16 @@ func (r *Runtime) AddTransition(t Transition) error {
 
 // Put seeds an empty place; seed operations are external initial-marking setup.
 func (r *Runtime) Put(name string, t Token) error {
+	return r.put(name, t, false)
+}
+
+// Restore places a trusted checkpoint token into any place. Application input
+// should use Put so a sealed graph's public boundary remains enforced.
+func (r *Runtime) Restore(name string, t Token) error {
+	return r.put(name, t, true)
+}
+
+func (r *Runtime) put(name string, t Token, restore bool) error {
 	if err := validateToken(t); err != nil {
 		return err
 	}
@@ -160,6 +172,9 @@ func (r *Runtime) Put(name string, t Token) error {
 	p, ok := r.places[name]
 	if !ok {
 		return fmt.Errorf("unknown place %s", name)
+	}
+	if !restore && r.ingress != nil && !r.ingress[name] {
+		return fmt.Errorf("sealed runtime does not expose input place %s", name)
 	}
 	if t.Type != p.definition.Type {
 		return fmt.Errorf("place %s expects %s, got %s", name, p.definition.Type, t.Type)
@@ -231,6 +246,9 @@ func (r *Runtime) Take(name string) (Token, bool, error) {
 	p, ok := r.places[name]
 	if !ok {
 		return Token{}, false, fmt.Errorf("unknown place %s", name)
+	}
+	if r.egress != nil && !r.egress[name] {
+		return Token{}, false, fmt.Errorf("sealed runtime does not expose output place %s", name)
 	}
 	if p.token == nil {
 		return Token{}, false, nil

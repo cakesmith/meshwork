@@ -90,7 +90,7 @@ func (s *Session) Restore(c Checkpoint) (map[string]bool, error) {
 		}
 	}
 	for n, t := range c.Tokens {
-		if err := s.runtime.Put(n, t); err != nil {
+		if err := s.runtime.Restore(n, t); err != nil {
 			return nil, err
 		}
 	}

@@ -16,6 +16,14 @@ type Graph struct {
 	Places      []Place
 	Transitions []AtomicTransition
 	References  []Reference `json:",omitempty"`
+	Boundary    *Boundary   `json:",omitempty"`
+}
+
+// Boundary seals a reusable graph around its source and sink places. Types are
+// carried by the corresponding Place declarations, keeping one source of truth.
+type Boundary struct {
+	Inputs  []string `json:",omitempty"`
+	Outputs []string `json:",omitempty"`
 }
 type Reference struct {
 	Graph     string
@@ -37,14 +45,46 @@ type AtomicTransition struct {
 // ExecutableGraph retains the public name for flattened canonical graphs.
 type ExecutableGraph = Graph
 
+// Validate checks a fully expanded graph, including any sealed boundary,
+// without instantiating transition implementations.
+func (g Graph) Validate() error {
+	if len(g.References) != 0 {
+		return fmt.Errorf("flatten graph references before validation")
+	}
+	_, err := normalizeGraph(g, true)
+	return err
+}
+
 func (l Library) Compose(namespace string, graphs ...Graph) (ExecutableGraph, error) {
 	var joined Graph
+	sealed := len(graphs) > 0
+	inputs, outputs := map[string]bool{}, map[string]bool{}
 	for _, g := range graphs {
 		joined.Places = append(joined.Places, g.Places...)
 		joined.Transitions = append(joined.Transitions, g.Transitions...)
 		joined.References = append(joined.References, g.References...)
+		if g.Boundary == nil {
+			sealed = false
+			continue
+		}
+		for _, name := range g.Boundary.Inputs {
+			inputs[name] = true
+		}
+		for _, name := range g.Boundary.Outputs {
+			outputs[name] = true
+		}
 	}
-	return l.Flatten(joined, namespace)
+	if sealed {
+		joined.Boundary = &Boundary{}
+		for name := range inputs {
+			joined.Boundary.Inputs = append(joined.Boundary.Inputs, name)
+		}
+		for name := range outputs {
+			joined.Boundary.Outputs = append(joined.Boundary.Outputs, name)
+		}
+	}
+	flat, err := l.Flatten(joined, namespace)
+	return flat, err
 }
 
 // Resolve never cleans malformed paths: equal resolved names mean equal objects.
@@ -72,6 +112,24 @@ func (l Library) Link(g Graph, namespace string) (Graph, error) {
 	}
 	out := Graph{Stage: "linked"}
 	resolve := func(n string) (string, error) { return Resolve(namespace, n) }
+	if g.Boundary != nil {
+		out.Boundary = &Boundary{}
+		for direction, names := range [][]string{g.Boundary.Inputs, g.Boundary.Outputs} {
+			resolved := make([]string, len(names))
+			for i, n := range names {
+				var err error
+				resolved[i], err = resolve(n)
+				if err != nil {
+					return Graph{}, err
+				}
+			}
+			if direction == 0 {
+				out.Boundary.Inputs = resolved
+			} else {
+				out.Boundary.Outputs = resolved
+			}
+		}
+	}
 	for _, p := range g.Places {
 		n, err := resolve(p.Name)
 		if err != nil {
@@ -148,7 +206,8 @@ func (l Library) Flatten(g Graph, namespace string) (ExecutableGraph, error) {
 		if err != nil {
 			return Graph{}, err
 		}
-		out := Graph{Places: linked.Places, Transitions: linked.Transitions}
+		out := Graph{Places: linked.Places, Transitions: linked.Transitions, Boundary: cloneBoundary(linked.Boundary)}
+		sealed := map[string]string{}
 		for _, ref := range linked.References {
 			if stack[ref.Graph] {
 				return Graph{}, fmt.Errorf("recursive graph reference %s", ref.Graph)
@@ -158,6 +217,14 @@ func (l Library) Flatten(g Graph, namespace string) (ExecutableGraph, error) {
 			delete(stack, ref.Graph)
 			if err != nil {
 				return Graph{}, err
+			}
+			if child.Boundary != nil {
+				public := boundaryNames(child.Boundary)
+				for k := range ref.Bindings {
+					if !public[k] {
+						return Graph{}, fmt.Errorf("sealed graph %s does not expose %s", ref.Graph, k)
+					}
+				}
 			}
 			known := map[string]bool{}
 			for _, p := range child.Places {
@@ -180,6 +247,40 @@ func (l Library) Flatten(g Graph, namespace string) (ExecutableGraph, error) {
 				}
 				return n
 			}
+			if child.Boundary != nil {
+				public := boundaryNames(child.Boundary)
+				internal := map[string]bool{}
+				for _, p := range child.Places {
+					if !public[p.Name] {
+						internal[remap(p.Name)] = true
+					}
+				}
+				for _, t := range child.Transitions {
+					internal[remap(t.Name)] = true
+				}
+				for name := range public {
+					if internal[remap(name)] {
+						return Graph{}, fmt.Errorf("sealed graph %s public place %s is bound to its own internal identity", ref.Graph, name)
+					}
+					if owner := sealed[remap(name)]; owner != "" {
+						return Graph{}, fmt.Errorf("sealed graph %s public place %s reaches internal object from %s", ref.Graph, name, owner)
+					}
+				}
+			}
+			if child.Boundary != nil {
+				existing := graphNames(out)
+				public := boundaryNames(child.Boundary)
+				for _, p := range child.Places {
+					if !public[p.Name] && existing[remap(p.Name)] {
+						return Graph{}, fmt.Errorf("sealed graph %s internal place %s is coupled to its caller", ref.Graph, p.Name)
+					}
+				}
+				for _, t := range child.Transitions {
+					if existing[remap(t.Name)] {
+						return Graph{}, fmt.Errorf("sealed graph %s internal transition %s is coupled to its caller", ref.Graph, t.Name)
+					}
+				}
+			}
 			for _, p := range child.Places {
 				p.Name = remap(p.Name)
 				out.Places = append(out.Places, p)
@@ -195,14 +296,56 @@ func (l Library) Flatten(g Graph, namespace string) (ExecutableGraph, error) {
 				t.Sources = append(append([]string(nil), t.Sources...), ref.Graph+"@"+ref.Namespace)
 				out.Transitions = append(out.Transitions, t)
 			}
+			if child.Boundary != nil {
+				public := boundaryNames(child.Boundary)
+				for _, p := range child.Places {
+					if !public[p.Name] {
+						sealed[remap(p.Name)] = ref.Graph
+					}
+				}
+				for _, t := range child.Transitions {
+					sealed[remap(t.Name)] = ref.Graph
+				}
+			}
 		}
-		return out, nil
+		return normalizeGraph(out, true)
 	}
 	expanded, err := expand(g, namespace)
 	if err != nil {
 		return Graph{}, err
 	}
-	return normalizeGraph(expanded, true)
+	return expanded, nil
+}
+
+func cloneBoundary(in *Boundary) *Boundary {
+	if in == nil {
+		return nil
+	}
+	return &Boundary{Inputs: append([]string(nil), in.Inputs...), Outputs: append([]string(nil), in.Outputs...)}
+}
+
+func boundaryNames(boundary *Boundary) map[string]bool {
+	result := map[string]bool{}
+	if boundary != nil {
+		for _, name := range append(append([]string(nil), boundary.Inputs...), boundary.Outputs...) {
+			result[name] = true
+		}
+	}
+	return result
+}
+
+func graphNames(g Graph) map[string]bool {
+	result := map[string]bool{}
+	for _, p := range g.Places {
+		result[p.Name] = true
+	}
+	for _, t := range g.Transitions {
+		result[t.Name] = true
+		for _, name := range append(append([]string(nil), t.Inputs...), t.Outputs...) {
+			result[name] = true
+		}
+	}
+	return result
 }
 
 func sortedPorts(names, ports []string) ([]string, []string) {
@@ -279,7 +422,7 @@ func normalizeGraph(g Graph, requireEndpoints bool) (Graph, error) {
 		t.Sources = compact(sources)
 		ts[t.Name] = t
 	}
-	result := Graph{Stage: g.Stage}
+	result := Graph{Stage: g.Stage, Boundary: cloneBoundary(g.Boundary)}
 	refs := map[string]Reference{}
 	for _, ref := range g.References {
 		key := ref.Namespace + "\x00" + ref.Graph
@@ -312,7 +455,100 @@ func normalizeGraph(g Graph, requireEndpoints bool) (Graph, error) {
 	}
 	sort.Slice(result.Places, func(i, j int) bool { return result.Places[i].Name < result.Places[j].Name })
 	sort.Slice(result.Transitions, func(i, j int) bool { return result.Transitions[i].Name < result.Transitions[j].Name })
+	if err := validateBoundary(&result, requireEndpoints); err != nil {
+		return Graph{}, err
+	}
 	return result, nil
+}
+
+func validateBoundary(g *Graph, complete bool) error {
+	if g.Boundary == nil {
+		return nil
+	}
+	for direction, names := range [][]string{g.Boundary.Inputs, g.Boundary.Outputs} {
+		if !unique(names) {
+			return fmt.Errorf("sealed graph has duplicate or empty boundary port")
+		}
+		for _, name := range names {
+			if !validName(name) {
+				return fmt.Errorf("sealed graph has invalid boundary place %q", name)
+			}
+		}
+		sort.Strings(names)
+		if direction == 0 {
+			g.Boundary.Inputs = names
+		} else {
+			g.Boundary.Outputs = names
+		}
+	}
+	public := boundaryNames(g.Boundary)
+	if !complete {
+		return nil
+	}
+	places := map[string]bool{}
+	for _, p := range g.Places {
+		places[p.Name] = true
+	}
+	for name := range public {
+		if !places[name] {
+			return fmt.Errorf("sealed graph boundary names unknown place %s", name)
+		}
+	}
+	produced, consumed := map[string]bool{}, map[string]bool{}
+	for _, t := range g.Transitions {
+		for _, name := range t.Inputs {
+			consumed[name] = true
+		}
+		for _, name := range t.Outputs {
+			produced[name] = true
+		}
+	}
+	for _, name := range g.Boundary.Inputs {
+		if !consumed[name] {
+			return fmt.Errorf("sealed graph input %s is not consumed", name)
+		}
+	}
+	for _, name := range g.Boundary.Outputs {
+		if !produced[name] {
+			return fmt.Errorf("sealed graph output %s is not produced", name)
+		}
+	}
+	mandatory := inferBoundary(*g)
+	for _, name := range mandatory.Inputs {
+		if !boundaryNames(&Boundary{Inputs: g.Boundary.Inputs})[name] {
+			return fmt.Errorf("sealed graph boundary omits source input %s", name)
+		}
+	}
+	for _, name := range mandatory.Outputs {
+		if !boundaryNames(&Boundary{Outputs: g.Boundary.Outputs})[name] {
+			return fmt.Errorf("sealed graph boundary omits sink output %s", name)
+		}
+	}
+	return nil
+}
+
+func inferBoundary(g Graph) *Boundary {
+	produced, consumed := map[string]bool{}, map[string]bool{}
+	for _, t := range g.Transitions {
+		for _, name := range t.Inputs {
+			consumed[name] = true
+		}
+		for _, name := range t.Outputs {
+			produced[name] = true
+		}
+	}
+	result := &Boundary{}
+	for _, p := range g.Places {
+		if consumed[p.Name] && !produced[p.Name] {
+			result.Inputs = append(result.Inputs, p.Name)
+		}
+		if produced[p.Name] && !consumed[p.Name] {
+			result.Outputs = append(result.Outputs, p.Name)
+		}
+	}
+	sort.Strings(result.Inputs)
+	sort.Strings(result.Outputs)
+	return result
 }
 
 func compact(ss []string) []string {
@@ -369,6 +605,11 @@ func (g Graph) instantiate(resolve func(AtomicTransition) (Compute, error), cloc
 	if len(g.References) != 0 {
 		return nil, fmt.Errorf("flatten graph references before instantiation")
 	}
+	if g.Boundary != nil {
+		if err := g.Validate(); err != nil {
+			return nil, err
+		}
+	}
 	r := NewWithClock(clock)
 	for _, p := range g.Places {
 		if err := r.AddPlace(p); err != nil {
@@ -415,6 +656,15 @@ func (g Graph) instantiate(resolve func(AtomicTransition) (Compute, error), cloc
 		}
 		if err := r.AddTransition(Transition{Name: t.Name, Inputs: t.Inputs, Outputs: t.Outputs, Timeout: t.Timeout, Run: run}); err != nil {
 			return nil, err
+		}
+	}
+	if g.Boundary != nil {
+		r.ingress, r.egress = map[string]bool{}, map[string]bool{}
+		for _, name := range g.Boundary.Inputs {
+			r.ingress[name] = true
+		}
+		for _, name := range g.Boundary.Outputs {
+			r.egress[name] = true
 		}
 	}
 	return r, nil

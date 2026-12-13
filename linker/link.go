@@ -19,8 +19,10 @@ type region struct {
 	Sources []*source
 }
 type contribution struct {
-	Nodes []declaration
-	Arcs  []arc
+	Nodes    []declaration
+	Arcs     []arc
+	Boundary *meshwork.Boundary
+	Sealed   map[string]string
 }
 
 type Result struct {
@@ -112,8 +114,31 @@ func linkFiles(files []File, allowIncomplete bool) (Result, error) {
 		stack[ns] = true
 		defer delete(stack, ns)
 		var c contribution
+		c.Sealed = map[string]string{}
 		for _, s := range regions[ns].Sources {
 			resolve := func(n string) (string, error) { return boundName(s, n) }
+			if s.Doc.Boundary != nil {
+				if c.Boundary == nil {
+					c.Boundary = &meshwork.Boundary{}
+				}
+				for direction, names := range [][]string{s.Doc.Boundary.Inputs, s.Doc.Boundary.Outputs} {
+					for _, name := range names {
+						resolved, err := resolve(name)
+						if err != nil {
+							return c, fmt.Errorf("%s: %w", s.loc("boundary", ""), err)
+						}
+						if direction == 0 {
+							if !containsName(c.Boundary.Inputs, resolved) {
+								c.Boundary.Inputs = append(c.Boundary.Inputs, resolved)
+							}
+						} else {
+							if !containsName(c.Boundary.Outputs, resolved) {
+								c.Boundary.Outputs = append(c.Boundary.Outputs, resolved)
+							}
+						}
+					}
+				}
+			}
 			locations := map[string][]string{}
 			if s.Imported != nil {
 				for _, p := range s.Imported.Provenance {
@@ -135,12 +160,18 @@ func linkFiles(files []File, allowIncomplete bool) (Result, error) {
 				if err != nil {
 					return c, fmt.Errorf("%s: %w", s.loc("places", name), err)
 				}
+				if owner := c.Sealed[n]; owner != "" {
+					return c, fmt.Errorf("%s: sealed graph %s internal place %s is coupled to its caller", s.loc("places", name), owner, n)
+				}
 				addNode(declaration{Name: n, Kind: "place", Type: string(s.Doc.Places[name]), Source: s.loc("places", name)}, name)
 			}
 			for _, name := range sortedKeys(s.Doc.Transitions) {
 				n, err := resolve(name)
 				if err != nil {
 					return c, fmt.Errorf("%s: %w", s.loc("transitions", name), err)
+				}
+				if owner := c.Sealed[n]; owner != "" {
+					return c, fmt.Errorf("%s: sealed graph %s internal transition %s is coupled to its caller", s.loc("transitions", name), owner, n)
 				}
 				impl, err := implementation(s.Doc.Transitions[name].Implementation)
 				if err != nil && !(allowIncomplete && s.Doc.Transitions[name].Implementation == "") {
@@ -157,6 +188,11 @@ func linkFiles(files []File, allowIncomplete bool) (Result, error) {
 				to, err := resolve(a.To)
 				if err != nil {
 					return c, fmt.Errorf("%s: %w", s.loc("arcs", ""), err)
+				}
+				for _, endpoint := range []string{from, to} {
+					if owner := c.Sealed[endpoint]; owner != "" {
+						return c, fmt.Errorf("%s: sealed graph %s internal object %s is coupled to its caller", s.loc("arcs", ""), owner, endpoint)
+					}
 				}
 				// Port names belong to the definition, before occurrence bindings.
 				location := s.loc("arcs", "")
@@ -203,6 +239,14 @@ func linkFiles(files []File, allowIncomplete bool) (Result, error) {
 						return c, fmt.Errorf("%s: binding names unknown object %s", s.loc("references", ""), k)
 					}
 				}
+				if child.Boundary != nil {
+					public := linkerBoundaryNames(child.Boundary)
+					for _, k := range sortedKeys(bindings) {
+						if !public[k] {
+							return c, fmt.Errorf("%s: sealed graph %s does not expose %s", location, target, k)
+						}
+					}
+				}
 				mount := target
 				if ref.Namespace != "" {
 					mount, err = resolveName(s.NS, ref.Namespace)
@@ -219,14 +263,50 @@ func linkFiles(files []File, allowIncomplete bool) (Result, error) {
 					}
 					return n
 				}
+				if child.Boundary != nil {
+					existing := contributionNames(c)
+					public := linkerBoundaryNames(child.Boundary)
+					internal := map[string]bool{}
+					for _, n := range child.Nodes {
+						if !public[n.Name] {
+							internal[remap(n.Name)] = true
+						}
+					}
+					for name := range public {
+						if internal[remap(name)] {
+							return c, fmt.Errorf("%s: sealed graph %s public place %s is bound to its own internal identity", location, target, name)
+						}
+					}
+					for _, n := range child.Nodes {
+						if !public[n.Name] && existing[remap(n.Name)] {
+							return c, fmt.Errorf("%s: sealed graph %s internal %s %s is coupled to its caller", location, target, n.Kind, n.Name)
+						}
+					}
+				}
 				for _, n := range child.Nodes {
 					n.Name = remap(n.Name)
+					if owner := c.Sealed[n.Name]; owner != "" {
+						return c, fmt.Errorf("%s: sealed graph %s internal object %s is coupled to another reference", location, owner, n.Name)
+					}
 					c.Nodes = append(c.Nodes, n)
 				}
 				for _, a := range child.Arcs {
 					a.From = remap(a.From)
 					a.To = remap(a.To)
+					for _, endpoint := range []string{a.From, a.To} {
+						if owner := c.Sealed[endpoint]; owner != "" {
+							return c, fmt.Errorf("%s: sealed graph %s internal object %s is coupled to another reference", location, owner, endpoint)
+						}
+					}
 					c.Arcs = append(c.Arcs, a)
+				}
+				if child.Boundary != nil {
+					public := linkerBoundaryNames(child.Boundary)
+					for _, n := range child.Nodes {
+						if !public[n.Name] {
+							c.Sealed[remap(n.Name)] = target
+						}
+					}
 				}
 			}
 		}
@@ -241,6 +321,9 @@ func linkFiles(files []File, allowIncomplete bool) (Result, error) {
 			continue
 		}
 		members[ns] = c
+		if len(regions) == 1 && c.Boundary != nil {
+			all.Boundary = &meshwork.Boundary{Inputs: append([]string(nil), c.Boundary.Inputs...), Outputs: append([]string(nil), c.Boundary.Outputs...)}
+		}
 		all.Nodes = append(all.Nodes, c.Nodes...)
 		all.Arcs = append(all.Arcs, c.Arcs...)
 	}
@@ -297,6 +380,16 @@ func linkFiles(files []File, allowIncomplete bool) (Result, error) {
 				sub.Transitions = append(sub.Transitions, t)
 			}
 		}
+		if members[ns].Boundary != nil {
+			sub.Boundary = &meshwork.Boundary{
+				Inputs:  append([]string(nil), members[ns].Boundary.Inputs...),
+				Outputs: append([]string(nil), members[ns].Boundary.Outputs...),
+			}
+			if err := sub.Validate(); err != nil {
+				problems = append(problems, fmt.Errorf("definition %s: %w", ns, err))
+				continue
+			}
+		}
 		result.Definitions[ns] = sub
 	}
 	for _, h := range sortedKeys(handles) {
@@ -321,6 +414,27 @@ func linkFiles(files []File, allowIncomplete bool) (Result, error) {
 		return Result{}, diagnostics(problems)
 	}
 	return result, nil
+}
+
+func linkerBoundaryNames(boundary *meshwork.Boundary) map[string]bool {
+	result := map[string]bool{}
+	if boundary != nil {
+		for _, name := range append(append([]string(nil), boundary.Inputs...), boundary.Outputs...) {
+			result[name] = true
+		}
+	}
+	return result
+}
+
+func contributionNames(c contribution) map[string]bool {
+	result := map[string]bool{}
+	for _, n := range c.Nodes {
+		result[n.Name] = true
+	}
+	for _, a := range c.Arcs {
+		result[a.From], result[a.To] = true, true
+	}
+	return result
 }
 
 func boundName(s *source, n string) (string, error) {
@@ -376,6 +490,9 @@ func canonical(c contribution, allowIncomplete bool) (meshwork.ExecutableGraph, 
 	}
 	ts := map[string]*meshwork.AtomicTransition{}
 	var g meshwork.ExecutableGraph
+	if c.Boundary != nil {
+		g.Boundary = &meshwork.Boundary{Inputs: append([]string(nil), c.Boundary.Inputs...), Outputs: append([]string(nil), c.Boundary.Outputs...)}
+	}
 	for _, name := range sortedKeys(nodes) {
 		n := nodes[name]
 		if n.Kind == "place" {
@@ -446,6 +563,11 @@ func canonical(c contribution, allowIncomplete bool) (meshwork.ExecutableGraph, 
 	}
 	if len(problems) > 0 {
 		return meshwork.ExecutableGraph{}, diagnostics(problems)
+	}
+	if g.Boundary != nil {
+		if err := g.Validate(); err != nil {
+			return meshwork.ExecutableGraph{}, err
+		}
 	}
 	return g, nil
 }

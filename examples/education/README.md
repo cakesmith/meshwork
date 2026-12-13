@@ -167,3 +167,19 @@ go test -count=1 -v ./examples/education -run '^TestBoundaries$'
 The plan exposes `page`, `expected`, and `published`. The child's port names do not leak into that boundary. `meshwork script -check` reports two disconnected workflows in the unrelated example and points to the steps that may belong in separate components.
 
 This is a structural check. Meshwork can see connections, interfaces, types, and placement. It cannot decide whether connected operations serve the same business purpose. The [design guide](../../docs/cohesion-and-coupling.md) separates the enforced properties from the review questions.
+
+## Seal a reusable graph
+
+A reusable YAML graph can expose source and sink places while keeping intermediate places and transitions private. This lets a component change its internal workflow without inviting callers to wire themselves into it.
+
+The [cleaning graph](sealed/graph.clean.meshwork.yaml) declares `page` as its input and `cleaned` as its output. Its `draft`, `prepare`, and `finish` identities are private. The [publishing graph](sealed/graph.publish.meshwork.yaml) binds only the two public places.
+
+**Predict** — What happens if the publisher also tries to bind the cleaner's `draft` place?
+
+```sh
+go test -count=1 -v ./examples/education -run '^TestSealedGraph$'
+```
+
+The valid pair links successfully. The modified publisher is rejected because `/clean/draft` is absent from the sealed boundary. The same contract limits scenario inputs and expectations, runtime `Put` and `Take`, and Go `Library` references.
+
+Omit `boundary` to keep a graph open while migrating an existing workspace. Use open graphs for workspace assembly where shared identity is intentional. Use sealed graphs for components expected to evolve independently.

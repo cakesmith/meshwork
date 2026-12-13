@@ -213,6 +213,10 @@ type reference struct {
 	Namespace string            `yaml:"namespace"`
 	Bindings  map[string]string `yaml:"bindings"`
 }
+type boundarySpec struct {
+	Inputs  []string `yaml:"inputs"`
+	Outputs []string `yaml:"outputs"`
+}
 type clockSpec struct {
 	Type  string        `yaml:"type"`
 	Start time.Duration `yaml:"start"`
@@ -239,6 +243,7 @@ type document struct {
 	Transitions map[string]transition `yaml:"transitions"`
 	Arcs        []arcSpec             `yaml:"arcs"`
 	References  []reference           `yaml:"references"`
+	Boundary    *boundarySpec         `yaml:"boundary"`
 	Graph       string                `yaml:"graph"`
 	Name        string                `yaml:"name"`
 	Input       string                `yaml:"input"`
@@ -311,7 +316,7 @@ func parse(f File) (*source, error) {
 	}
 	// Restrict the shared decoding struct to the two conceptual file schemas.
 	allowed := map[string]bool{}
-	keys := "namespace bindings places transitions arcs references"
+	keys := "namespace bindings places transitions arcs references boundary"
 	if f.Kind != "graph" {
 		keys = "namespace bindings graph name input output marking expect clock steps"
 		if f.Kind == "scenarios" {

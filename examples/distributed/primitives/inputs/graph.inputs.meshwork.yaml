@@ -1,4 +1,5 @@
 namespace: /logic/nand
+boundary: {inputs: [A, B], outputs: [Q]}
 places:
   A: Bool
   B: Bool

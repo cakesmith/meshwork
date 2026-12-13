@@ -79,6 +79,9 @@ func TestDiffSemanticChanges(t *testing.T) {
 			r.Graph.Transitions[0].InputPorts = r.Graph.Transitions[0].InputPorts[1:]
 		}, []string{"arc_removed"}},
 		{"port changed", func(r *Result) { r.Graph.Transitions[0].InputPorts[0] = "renamed" }, []string{"arc_removed", "arc_added"}},
+		{"boundary added", func(r *Result) {
+			r.Graph.Boundary = &meshwork.Boundary{Inputs: []string{"/logic/nand/A", "/logic/nand/B"}, Outputs: []string{"/logic/nand/Q"}}
+		}, []string{"boundary_input_added", "boundary_input_added", "boundary_output_added"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
