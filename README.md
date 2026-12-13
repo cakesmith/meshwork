@@ -90,7 +90,7 @@ $env:GOMODCACHE = Join-Path (Get-Location) '.cache/go-mod'
 
 ## How Meshwork works
 
-Graphs define places, transitions, and references to other graphs. Scenarios supply inputs and expectations. Execution bindings connect transitions to Go functions, local commands, or remote executors. Read the [Meshwork overview](docs/overview.md) for the model and runtime, the [CLI reference](docs/linker.md) for graph files and commands, and [clocks and timeouts](docs/timing.md) for timed execution.
+Graphs define places, transitions, sealed component boundaries, and references to other graphs. Scenarios supply inputs and expectations. Execution bindings connect transitions to Go functions, local commands, or remote executors. Read the [Meshwork overview](docs/overview.md) for the model and runtime, the [CLI reference](docs/linker.md) for graph files and commands, [cohesion and coupling](docs/cohesion-and-coupling.md) for component contracts, and [clocks and timeouts](docs/timing.md) for timed execution.
 
 ## Use Meshwork in another repository
 

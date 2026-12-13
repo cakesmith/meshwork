@@ -8,6 +8,8 @@ Meshwork is a toolkit for typed, strictly bipartite, 1-safe Petri nets, currentl
 
 Transitions connect to places through directed arcs; place-to-place and transition-to-transition arcs are invalid. A place holds zero or one immutable typed token. References select a graph explicitly and can bind or relocate names. Linking resolves references while retaining them; flattening expands finite references into one graph. Compatible equal resolved names unify; conflicts and recursive references fail.
 
+A reusable graph may declare a sealed boundary containing its source inputs and sink outputs. Bindings, caller arcs, scenarios, streaming adapters, and runtime input/output access must then use those public places. Internal computational names remain present in the flattened graph for execution and explanation while being unavailable as composition contracts. Graphs without a boundary retain open identity-based assembly.
+
 The [distributed example](../examples/distributed/) shows the intended ownership boundary. Graph YAML and Go implementations live in the consuming project, which creates the `map[string]Compute` used to instantiate a graph. An `implementation` value is an opaque consumer registry key: Meshwork neither imports consumer packages nor dynamically loads Go source.
 
 ## Execution

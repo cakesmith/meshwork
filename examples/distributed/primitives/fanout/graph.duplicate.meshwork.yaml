@@ -1,4 +1,5 @@
 namespace: /logic/duplicate
+boundary: {inputs: [A], outputs: [L, R]}
 places: {A: Bool, L: Bool, R: Bool}
 transitions:
   duplicate:

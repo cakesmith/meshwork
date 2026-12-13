@@ -1,4 +1,5 @@
 namespace: /logic/not
+boundary: {inputs: [A], outputs: [Q]}
 places: {A: Bool, Q: Bool, left: Bool, right: Bool}
 references:
   - graph: primitives:duplicate

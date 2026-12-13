@@ -205,6 +205,7 @@ func (c *compiler) parse(filename string) (graph meshwork.Graph, boundary Bounda
 			filename, len(groups), formatStepGroups(groups),
 		)
 	}
+	graph.Boundary = &meshwork.Boundary{Inputs: sortedKeys(boundary.Inputs), Outputs: sortedKeys(boundary.Outputs)}
 	return graph, boundary, nil
 }
 

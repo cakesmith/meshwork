@@ -1,0 +1,7 @@
+namespace: /publish
+boundary: {inputs: [scan], outputs: [ready]}
+places: {scan: Text, ready: Text}
+references:
+  - graph: clean
+    namespace: /publish/cleaner
+    bindings: {page: scan, cleaned: ready}

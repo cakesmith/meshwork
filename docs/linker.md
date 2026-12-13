@@ -88,6 +88,14 @@ references:
 
 The `namespace` on each reference is an explicit relocation of names under the target region. Bindings override individual names (including transition names); keys resolve in the target region, values in the referring file. Types are preserved. Unbound names outside the target region retain their absolute identities. Bindings to unknown objects fail. Equal final names share computational objects; unequal names remain independent. References without a namespace or bindings retain the referenced identities and create no new scope. Recursive definition expansion is rejected.
 
+A graph can seal its reusable interface by declaring all source and sink places:
+
+```yaml
+boundary: {inputs: [A, B], outputs: [Q]}
+```
+
+For a sealed graph, reference bindings can name boundary places only. A caller declaration or arc that reaches an internal relocated name fails linking. The boundary must include every source and sink in the fully expanded graph. It may additionally expose produced or consumed feedback places for cyclic interaction. Each port's nominal type comes from its place declaration. Scenarios and streaming adapters also use this boundary. Omitting `boundary` preserves open identity-based composition for workspace contributions and migration.
+
 References and bindings are metadata, never arcs. The canonical workspace graph contains discovered definitions and their explicitly expanded occurrences. `Result.Definitions` exposes each selected region, including referenced definitions and the places required by selected transitions. It performs no reachability-based subgraph extraction. The [OR fixture](../examples/distributed/composites/logic/graph.or.meshwork.yaml) reuses NAND and explicit duplication with the same mechanism across repositories.
 
 Runtime port names are the basenames of resolved arc place endpoints **before reference relocation/bindings**; file aliases are already resolved. An explicit arc mapping `{from: A, to: work, port: value, transport: memory}` can name the local port directly. Place definitions also accept `{type: Bool}`. Supported arc transports are `memory` (default) and `http-json`; see [remote execution](remote-execution.md). Ports within each input/output direction must be unique. They remain attached to their endpoints when names are rebound, so a NAND function continues receiving `A`, `B`, and producing `Q` even when those endpoints resolve to other names. Transition implementations use local port names; graphs are the only reusable definitions in both YAML and Go.

@@ -4,13 +4,13 @@ import "context"
 
 // testLogicLibrary is private test data, not a Meshwork-supplied application library.
 func testLogicLibrary() (Library, map[string]Compute) {
-	nand := Graph{Places: []Place{{"A", "Bool"}, {"B", "Bool"}, {"Q", "Bool"}}, Transitions: []AtomicTransition{{Name: "nand", Implementation: "test.nand", Inputs: []string{"A", "B"}, Outputs: []string{"Q"}, InputPorts: []string{"A", "B"}, OutputPorts: []string{"Q"}}}}
-	dup := Graph{Places: []Place{{"A", "Bool"}, {"L", "Bool"}, {"R", "Bool"}}, Transitions: []AtomicTransition{{Name: "dup", Implementation: "test.duplicate", Inputs: []string{"A"}, Outputs: []string{"L", "R"}, InputPorts: []string{"A"}, OutputPorts: []string{"L", "R"}}}}
-	not := Graph{Places: []Place{{"A", "Bool"}, {"Q", "Bool"}, {"left", "Bool"}, {"right", "Bool"}}, References: []Reference{
+	nand := Graph{Boundary: &Boundary{Inputs: []string{"A", "B"}, Outputs: []string{"Q"}}, Places: []Place{{"A", "Bool"}, {"B", "Bool"}, {"Q", "Bool"}}, Transitions: []AtomicTransition{{Name: "nand", Implementation: "test.nand", Inputs: []string{"A", "B"}, Outputs: []string{"Q"}, InputPorts: []string{"A", "B"}, OutputPorts: []string{"Q"}}}}
+	dup := Graph{Boundary: &Boundary{Inputs: []string{"A"}, Outputs: []string{"L", "R"}}, Places: []Place{{"A", "Bool"}, {"L", "Bool"}, {"R", "Bool"}}, Transitions: []AtomicTransition{{Name: "dup", Implementation: "test.duplicate", Inputs: []string{"A"}, Outputs: []string{"L", "R"}, InputPorts: []string{"A"}, OutputPorts: []string{"L", "R"}}}}
+	not := Graph{Boundary: &Boundary{Inputs: []string{"A"}, Outputs: []string{"Q"}}, Places: []Place{{"A", "Bool"}, {"Q", "Bool"}, {"left", "Bool"}, {"right", "Bool"}}, References: []Reference{
 		{Graph: "/logic/duplicate", Namespace: "dup", Bindings: map[string]string{"A": "A", "L": "left", "R": "right"}},
 		{Graph: "/logic/nand", Namespace: "nand", Bindings: map[string]string{"A": "left", "B": "right", "Q": "Q"}},
 	}}
-	or := Graph{Places: []Place{{"A", "Bool"}, {"B", "Bool"}, {"Q", "Bool"}, {"notA", "Bool"}, {"notB", "Bool"}}, References: []Reference{
+	or := Graph{Boundary: &Boundary{Inputs: []string{"A", "B"}, Outputs: []string{"Q"}}, Places: []Place{{"A", "Bool"}, {"B", "Bool"}, {"Q", "Bool"}, {"notA", "Bool"}, {"notB", "Bool"}}, References: []Reference{
 		{Graph: "/logic/not", Namespace: "invertA", Bindings: map[string]string{"A": "A", "Q": "notA"}},
 		{Graph: "/logic/not", Namespace: "invertB", Bindings: map[string]string{"A": "B", "Q": "notB"}},
 		{Graph: "/logic/nand", Namespace: "nand", Bindings: map[string]string{"A": "notA", "B": "notB", "Q": "Q"}},
@@ -34,7 +34,7 @@ func testLogicLibrary() (Library, map[string]Compute) {
 }
 
 func testORGraph() Graph {
-	return Graph{Places: []Place{{"A", "Bool"}, {"B", "Bool"}, {"Q", "Bool"}}, References: []Reference{
+	return Graph{Boundary: &Boundary{Inputs: []string{"A", "B"}, Outputs: []string{"Q"}}, Places: []Place{{"A", "Bool"}, {"B", "Bool"}, {"Q", "Bool"}}, References: []Reference{
 		{Namespace: "or", Graph: "/logic/or", Bindings: map[string]string{"A": "A", "B": "B", "Q": "Q"}},
 	}}
 }

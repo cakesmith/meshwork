@@ -585,11 +585,15 @@ func CanonicalYAML(g meshwork.ExecutableGraph) ([]byte, error) {
 	}
 	d := struct {
 		Namespace   string                `yaml:"namespace"`
+		Boundary    *boundarySpec         `yaml:"boundary,omitempty"`
 		Places      map[string]string     `yaml:"places"`
 		Transitions map[string]transition `yaml:"transitions"`
 		Arcs        []arcSpec             `yaml:"arcs"`
 		References  []reference           `yaml:"references,omitempty"`
 	}{Namespace: "/", Places: map[string]string{}, Transitions: map[string]transition{}}
+	if g.Boundary != nil {
+		d.Boundary = &boundarySpec{Inputs: append([]string(nil), g.Boundary.Inputs...), Outputs: append([]string(nil), g.Boundary.Outputs...)}
+	}
 	for _, p := range g.Places {
 		d.Places[p.Name] = p.Type
 	}

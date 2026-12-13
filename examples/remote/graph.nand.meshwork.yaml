@@ -1,4 +1,5 @@
 namespace: /remote/nand
+boundary: {inputs: [A, B], outputs: [Q]}
 places:
   A: {type: Bool}
   B: {type: Bool}

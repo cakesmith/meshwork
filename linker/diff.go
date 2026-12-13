@@ -65,6 +65,11 @@ func diffIndex(r Result) (map[string]diffElement, error) {
 	if len(r.Graph.References) > 0 && r.Graph.Stage != "linked" {
 		return nil, fmt.Errorf("graph references require linked resolution stage")
 	}
+	if r.Graph.Boundary != nil && len(r.Graph.References) == 0 {
+		if err := r.Graph.Validate(); err != nil {
+			return nil, err
+		}
+	}
 	index := map[string]diffElement{}
 	valid := func(n string) bool {
 		resolved, err := meshwork.Resolve("/", n)
@@ -147,6 +152,29 @@ func diffIndex(r Result) (map[string]diffElement, error) {
 		}
 		if err := add(ref.Namespace+" uses "+ref.Graph, "reference", Value{Graph: ref.Graph, Namespace: ref.Namespace, Bindings: bindings}, nil); err != nil {
 			return nil, err
+		}
+	}
+	if r.Graph.Boundary != nil {
+		for direction, names := range [][]string{r.Graph.Boundary.Inputs, r.Graph.Boundary.Outputs} {
+			kind := "boundary_input"
+			if direction == 1 {
+				kind = "boundary_output"
+			}
+			for _, name := range names {
+				if !valid(name) {
+					return nil, fmt.Errorf("invalid %s %s", kind, name)
+				}
+				place, exists := index[name]
+				if exists && place.kind != "place" {
+					return nil, fmt.Errorf("invalid %s %s", kind, name)
+				}
+				if !exists && r.Graph.Stage != "linked" {
+					return nil, fmt.Errorf("invalid %s %s", kind, name)
+				}
+				if err := add(kind+" "+name, kind, Value{Type: place.value.Type}, nil); err != nil {
+					return nil, err
+				}
+			}
 		}
 	}
 	return index, nil

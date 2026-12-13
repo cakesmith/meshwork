@@ -1,0 +1,7 @@
+namespace: /clean
+boundary: {inputs: [page], outputs: [cleaned]}
+places: {page: Text, draft: Text, cleaned: Text}
+transitions:
+  prepare: {implementation: prepare}
+  finish: {implementation: finish}
+arcs: [[page, prepare], [prepare, draft], [draft, finish], [finish, cleaned]]
