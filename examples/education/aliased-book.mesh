@@ -1,0 +1,3 @@
+?page -> trim -> cleaned
+draft=cleaned, approval=approval -> [review] -> preview=shown, final=!published
+shown, ?expected -> verify -> approval

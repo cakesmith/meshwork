@@ -126,6 +126,56 @@ func TestFeedbackMayCrossCompositeBoundary(t *testing.T) {
 	}
 }
 
+func TestCompositionAliasesKeepCallerNamesLocal(t *testing.T) {
+	directory := t.TempDir()
+	writeScript(t, directory, "review", "?draft -> copy -> !preview, held\nheld, ?approval -> release -> !final")
+	filename := writeScript(t, directory, "publish", "?scan -> trim -> cleaned\ndraft=cleaned, approval=?decision -> [review] -> preview=!shown, final=!published")
+	plan, err := CompileFile(filename, testCatalog())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, typ := range map[string]string{"scan": "Text", "decision": "Approval"} {
+		if plan.Boundary.Inputs[name] != typ {
+			t.Fatalf("missing local input %s: %+v", name, plan.Boundary)
+		}
+	}
+	for _, name := range []string{"shown", "published"} {
+		if plan.Boundary.Outputs[name] != "Text" {
+			t.Fatalf("missing local output %s: %+v", name, plan.Boundary)
+		}
+	}
+	for _, place := range plan.Graph.Places {
+		if place.Name == "/script/draft" || place.Name == "/script/preview" || place.Name == "/script/final" {
+			t.Fatalf("child interface leaked into caller namespace: %s", place.Name)
+		}
+	}
+}
+
+func TestCompileRejectsDisconnectedWorkflows(t *testing.T) {
+	filename := writeScript(t, t.TempDir(), "unrelated", "?page -> trim -> !cleaned\n?title -> trim -> !heading")
+	if _, err := CompileFile(filename, testCatalog()); err != nil {
+		t.Fatal("ordinary compilation should leave semantic grouping to the author:", err)
+	}
+	_, err := CheckFile(filename, testCatalog())
+	if err == nil || !strings.Contains(err.Error(), "contains 2 disconnected workflows at steps [1] and [2]") {
+		t.Fatal(err)
+	}
+}
+
+func TestCompositionRejectsInvalidAliases(t *testing.T) {
+	directory := t.TempDir()
+	writeScript(t, directory, "review", "?draft -> copy -> !preview, held\nheld, ?approval -> release -> !final")
+	for _, source := range []string{
+		"missing=?page, approval=?decision -> [review] -> preview=!shown, final=!published",
+		"draft=?page, draft=?decision -> [review] -> preview=!shown, final=!published",
+		"?page -> trim=text -> !result",
+	} {
+		if _, err := CompileFile(writeScript(t, directory, "bad", source), testCatalog()); err == nil {
+			t.Fatalf("accepted invalid alias: %s", source)
+		}
+	}
+}
+
 func TestCompileRejectsAmbiguousOrCyclicScripts(t *testing.T) {
 	tests := []string{
 		"?a -> trim -> b\nb -> trim -> !left\nb -> trim -> !right",

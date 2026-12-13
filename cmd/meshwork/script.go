@@ -150,6 +150,7 @@ func runScript(ctx context.Context, args []string, in io.Reader, out, log io.Wri
 	approver := flags.String("approver", "", "public key required for a signed approval")
 	proof := flags.String("proof", "", "signed response for a waiting review")
 	stateDir := flags.String("state", "", "save or resume a wait in a private run directory")
+	checkDesign := flags.Bool("check", false, "check for structurally disconnected workflows without executing")
 	planOnly := flags.Bool("plan", false, "print the expanded graph without executing")
 	trace := flags.Bool("trace", false, "print committed operations to stderr")
 	tlsDir := flags.String("tls", "", "mutual TLS identity directory")
@@ -172,9 +173,19 @@ func runScript(ctx context.Context, args []string, in io.Reader, out, log io.Wri
 			catalog[name] = meshscript.Signature{Inputs: []meshscript.Port{{Name: "input", Type: "Text"}}, Outputs: []meshscript.Port{{Name: "output", Type: "Text"}}}
 		}
 	}
-	plan, err := meshscript.CompileFile(flags.Arg(0), catalog)
+	compile := meshscript.CompileFile
+	if *checkDesign {
+		compile = meshscript.CheckFile
+	}
+	plan, err := compile(flags.Arg(0), catalog)
 	if err != nil {
 		return err
+	}
+	if *checkDesign && !*planOnly {
+		if flags.NArg() != 1 {
+			return fmt.Errorf("-check accepts a script file without input values")
+		}
+		return nil
 	}
 	policies, err := retryPolicies(plan, retries)
 	if err != nil {
