@@ -18,7 +18,7 @@ go run ./cmd/meshwork script ./examples/education/clean.mesh "text=  hello  "
 
 Read it as "what it takes, what does the work, what it makes." A question mark exposes an input, an exclamation mark exposes an output, and an ordinary name connects steps. The compiler expands the script into the same typed, 1-safe Meshwork graph used by YAML, Go, and remote executors.
 
-The [educational scripts guide](docs/scripts.md) develops this into parallel work, reusable scripts, human approval, automatic verification, local commands, and HTTP execution. It also states the experiment's deliberate limits.
+The [educational scripts guide](docs/scripts.md) develops this into parallel work, reusable scripts, human approval, automatic verification, local commands, and HTTP execution. The [cohesion and coupling guide](docs/cohesion-and-coupling.md) explains the component boundaries Meshwork enforces and the design decisions it leaves to authors.
 
 The script CLI also supports [saved waits, retries, recurring input, signed review and undo handlers](docs/scripts.md), [mutual HTTPS and certificate renewal](docs/https.md) and [named remote commands](docs/command-exports.md). Start with the one-line example. These features are opt-in. Build with Go 1.27 or later for ML-DSA signatures and the full HTTPS walkthrough.
 

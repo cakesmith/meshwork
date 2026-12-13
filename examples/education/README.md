@@ -151,3 +151,19 @@ go test -count=1 -v ./examples/education -run '^TestExport$'
 The worker returns `CHAPTER $TITLE`. The program reads the page on stdin as data. A request for `trim` fails before execution because this worker exports only `uppercase`.
 
 To try a different filter, change the worker’s [manifest](exports.json) and restart the worker. Keep the script unchanged if the contract still holds. [The operator guide](../../docs/command-exports.md) shows the two-terminal version and explains why programs still need OS isolation and resource limits.
+
+## Keep components focused and callers independent
+
+A reusable review component should own one workflow. Its callers should connect through its public ports while keeping names that make sense in their own context.
+
+[aliased-book.mesh](aliased-book.mesh) connects the review component's `draft`, `approval`, `preview`, and `final` ports to the caller's `cleaned`, `approval`, `shown`, and `published` places. The child keeps its vocabulary and the caller keeps its own.
+
+**Predict** — Which names appear in the caller's public boundary? Will [two unrelated pipelines](unrelated.mesh) compile as one component?
+
+```sh
+go test -count=1 -v ./examples/education -run '^TestBoundaries$'
+```
+
+The plan exposes `page`, `expected`, and `published`. The child's port names do not leak into that boundary. `meshwork script -check` reports two disconnected workflows in the unrelated example and points to the steps that may belong in separate components.
+
+This is a structural check. Meshwork can see connections, interfaces, types, and placement. It cannot decide whether connected operations serve the same business purpose. The [design guide](../../docs/cohesion-and-coupling.md) separates the enforced properties from the review questions.

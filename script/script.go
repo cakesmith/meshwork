@@ -55,16 +55,28 @@ type Plan struct {
 }
 
 type compiler struct {
-	catalog  Catalog
-	library  meshwork.Library
-	active   map[string]bool
-	commands map[string][]string
+	catalog       Catalog
+	library       meshwork.Library
+	active        map[string]bool
+	commands      map[string][]string
+	checkCohesion bool
 }
 
 var identifier = regexp.MustCompile("^[A-Za-z_][A-Za-z0-9_]*$")
 
 // CompileFile parses filename and all sibling scripts that it composes.
 func CompileFile(filename string, catalog Catalog) (Plan, error) {
+	return compileFile(filename, catalog, false)
+}
+
+// CheckFile compiles a script and also rejects structurally disconnected
+// workflows. Connectivity is a useful design check, not a semantic proof that
+// every step has one business purpose, so callers opt in explicitly.
+func CheckFile(filename string, catalog Catalog) (Plan, error) {
+	return compileFile(filename, catalog, true)
+}
+
+func compileFile(filename string, catalog Catalog, checkCohesion bool) (Plan, error) {
 	if err := validateCatalog(catalog); err != nil {
 		return Plan{}, err
 	}
@@ -73,10 +85,11 @@ func CompileFile(filename string, catalog Catalog) (Plan, error) {
 		return Plan{}, err
 	}
 	c := compiler{
-		catalog:  catalog,
-		library:  meshwork.Library{Graphs: map[string]meshwork.Graph{}},
-		active:   map[string]bool{},
-		commands: map[string][]string{},
+		catalog:       catalog,
+		library:       meshwork.Library{Graphs: map[string]meshwork.Graph{}},
+		active:        map[string]bool{},
+		commands:      map[string][]string{},
+		checkCohesion: checkCohesion,
 	}
 	graph, boundary, err := c.parse(abs)
 	if err != nil {
@@ -116,6 +129,7 @@ func (c *compiler) parse(filename string) (graph meshwork.Graph, boundary Bounda
 	boundary = Boundary{Inputs: map[string]string{}, Outputs: map[string]string{}}
 	types := map[string]string{}
 	produced, consumed := map[string]bool{}, map[string]bool{}
+	touched := map[string][]int{}
 	step := 0
 	for lineNumber, text := range strings.Split(string(data), "\n") {
 		text = strings.TrimSpace(text)
@@ -151,6 +165,9 @@ func (c *compiler) parse(filename string) (graph meshwork.Graph, boundary Bounda
 			return graph, boundary, fmt.Errorf("%s: %w", position, err)
 		}
 		instance := fmt.Sprintf("steps/s%d", step)
+		for _, name := range append(append([]string(nil), inputs...), outputs...) {
+			touched[name] = append(touched[name], step)
+		}
 		if childID != "" {
 			graph.References = append(graph.References, meshwork.Reference{
 				Graph: childID, Namespace: instance, Bindings: bindings,
@@ -181,6 +198,12 @@ func (c *compiler) parse(filename string) (graph meshwork.Graph, boundary Bounda
 			return graph, boundary, fmt.Errorf("%s: %s has no consumer; expose it with !", filename, name)
 		}
 		graph.Places = append(graph.Places, meshwork.Place{Name: name, Type: typ})
+	}
+	if groups := disconnectedSteps(step, touched); c.checkCohesion && len(groups) > 1 {
+		return graph, boundary, fmt.Errorf(
+			"%s: contains %d disconnected workflows at steps %s; split unrelated work into cohesive scripts or connect it explicitly",
+			filename, len(groups), formatStepGroups(groups),
+		)
 	}
 	return graph, boundary, nil
 }
@@ -272,6 +295,27 @@ func bindNames(
 			public, opposite, seen = boundary.Outputs, boundary.Inputs, produced
 			childPublic = child.Outputs
 		}
+		childPort := ""
+		if len(childPublic) != 0 {
+			parts := strings.Split(value, "=")
+			if len(parts) > 2 {
+				return nil, fmt.Errorf("invalid composed port binding %q", value)
+			}
+			if len(parts) == 2 {
+				childPort = strings.TrimSpace(parts[0])
+				value = strings.TrimSpace(parts[1])
+			} else {
+				childPort = strings.TrimPrefix(value, marker)
+			}
+			if childPublic[childPort] == "" {
+				return nil, fmt.Errorf("composed script has no public port %s", childPort)
+			}
+			if _, exists := bindings[childPort]; exists {
+				return nil, fmt.Errorf("composed port %s is bound more than once", childPort)
+			}
+		} else if strings.Contains(value, "=") {
+			return nil, fmt.Errorf("port aliases apply only to composed scripts")
+		}
 		name := strings.TrimPrefix(value, marker)
 		if !identifier.MatchString(name) || opposite[name] != "" {
 			return nil, fmt.Errorf("invalid or conflicting place %q", value)
@@ -285,11 +329,8 @@ func bindNames(
 		seen[name] = true
 		typ := ports[i].Type
 		if len(childPublic) != 0 {
-			typ = childPublic[name]
-			if typ == "" {
-				return nil, fmt.Errorf("composed script has no public port %s", name)
-			}
-			bindings[name] = name
+			typ = childPublic[childPort]
+			bindings[childPort] = name
 		}
 		if old := types[name]; old != "" && old != typ {
 			return nil, fmt.Errorf("%s cannot carry both %s and %s", name, old, typ)
@@ -301,6 +342,57 @@ func bindNames(
 		result[i] = name
 	}
 	return result, nil
+}
+
+// disconnectedSteps returns deterministic, weakly connected workflow regions.
+// Direction does not matter here. Cohesion asks whether the steps participate
+// in one flow, while execution still uses the directed graph.
+func disconnectedSteps(count int, touched map[string][]int) [][]int {
+	adjacent := make([][]int, count+1)
+	for _, steps := range touched {
+		for _, left := range steps {
+			for _, right := range steps {
+				adjacent[left] = append(adjacent[left], right)
+			}
+		}
+	}
+	for step := 1; step <= count; step++ {
+		sort.Ints(adjacent[step])
+	}
+	seen := map[int]bool{}
+	var groups [][]int
+	for start := 1; start <= count; start++ {
+		if seen[start] {
+			continue
+		}
+		seen[start] = true
+		queue, group := []int{start}, []int{}
+		for len(queue) > 0 {
+			step := queue[0]
+			queue = queue[1:]
+			group = append(group, step)
+			for _, next := range adjacent[step] {
+				if !seen[next] {
+					seen[next] = true
+					queue = append(queue, next)
+				}
+			}
+		}
+		groups = append(groups, group)
+	}
+	return groups
+}
+
+func formatStepGroups(groups [][]int) string {
+	parts := make([]string, len(groups))
+	for i, group := range groups {
+		values := make([]string, len(group))
+		for j, step := range group {
+			values[j] = fmt.Sprintf("%d", step)
+		}
+		parts[i] = "[" + strings.Join(values, ",") + "]"
+	}
+	return strings.Join(parts, " and ")
 }
 
 func splitNames(text string) []string {

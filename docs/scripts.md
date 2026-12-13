@@ -84,14 +84,20 @@ The first value is executed directly. Meshwork does not invoke a shell, expand v
 held, ?approval -> release -> !final
 ```
 
-`examples/education/book.mesh` connects to it:
+`examples/education/book.mesh` connects to it with the concise same-name form:
 
 ```text
 ?page -> trim -> draft
 draft, ?approval -> [review] -> !preview, !final
 ```
 
-Brackets compose a sibling `.mesh` file. Public port names currently match by name. Run it with:
+Brackets compose a sibling `.mesh` file. A caller can also map the child's public ports onto local names:
+
+```text
+draft=cleaned, approval=decision -> [review] -> preview=shown, final=published
+```
+
+The left side of `=` names the child interface. The right side names the caller place and may carry `?` or `!`. Private child places and steps cannot be named. See [cohesion and coupling](cohesion-and-coupling.md) for the structural guarantees and remaining lower-level limitations. Run the example with:
 
 ```sh
 ./meshwork.exe script -trace ./examples/education/book.mesh "page=  One page.  "
